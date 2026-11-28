@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>BudgetBites | Student</title>
+    <link rel="stylesheet" href="style.css" />
+  <link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#526B45">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<script src="pwa.js" defer></script>
+</head>
+
+  <body>
+    <header class="student-header">
+      <div class="row">
+        <strong class="logo">Budget<span>Bites</span></strong
+        ><small class="success">● Self-pickup</small><button id="notificationBell" type="button" aria-label="Order notifications">🔔 <span id="notificationCount" hidden></span></button>
+      </div>
+      <div class="header-tools">
+        <span>📍 UMPSA Pekan</span
+        ><button data-page="cartPage" aria-label="Shopping cart">
+          Cart <span id="cartCount"></span>
+        </button>
+      </div>
+    </header>
+    <main id="homePage">
+      <section class="hero">
+        <h1>Big bites. Small budgets.</h1>
+        <p>Find affordable campus meals and order for pickup.</p>
+      </section>
+      <label for="searchInput">Search meals</label
+      ><input
+        id="searchInput"
+        placeholder="Search by meal name"
+        type="search"
+      />
+      <div class="chips" id="filters">
+        <button data-budget="all" class="active">All</button
+        ><button data-budget="5">RM5 & below</button
+        ><button data-budget="10">RM5–10</button
+        ><button data-budget="15">RM10–15</button>
+      </div>
+      <label for="maxBudget">Maximum budget (RM)</label
+      ><input
+        id="maxBudget"
+        type="number"
+        min="0"
+        step="0.01"
+        placeholder="Enter your budget"
+      />
+      <div class="filter-actions">
+
+    <button id="clearFilters" type="button">
+        Clear filters
+    </button>
+
+    <button
+        class="guide-link"
+        onclick="document.getElementById('guide').showModal()"
+    >
+        ⓘ Pickup & ordering guidelines
+    </button>
+
+</div><label for="vendorFilter">Browse by vendor</label
+      ><select id="vendorFilter">
+        <option value="">All vendors</option>
+      </select>
+      <div id="vendorCards" class="vendor-cards"></div><div id="vendorBanner"></div><div id="homeBudget" class="card"></div><h2>Affordable meals</h2><label for="categoryFilter">Category</label><select id="categoryFilter"><option value="">All categories</option></select><label for="sortMeals">Sort meals</label><select id="sortMeals"><option value="default">Default</option><option value="low">Price: Low to High</option><option value="high">Price: High to Low</option><option value="name">Name: A–Z</option></select>
+      <p id="resultCount" class="muted"></p>
+      <div id="foodContainer" class="grid"></div>
+    </main>
+    <main id="vendorMenuPage" hidden>
+      <button id="backToVendors" type="button">← Back to Browse Vendors</button>
+      <section id="vendorMenuHeader" class="card"></section>
+      <h2>Vendor menu</h2>
+      <label for="vendorMenuSearch">Search this menu</label>
+      <input id="vendorMenuSearch" type="search" placeholder="Search meals..." />
+      <label for="vendorMenuMax">Maximum budget (RM)</label>
+      <input id="vendorMenuMax" type="number" min="0" step="0.01" placeholder="Any price" />
+      <label for="vendorMenuSort">Sort meals</label>
+      <select id="vendorMenuSort"><option value="default">Default</option><option value="low">Price: Low to High</option><option value="high">Price: High to Low</option><option value="name">Name: A–Z</option></select>
+      <p id="vendorMenuCount" class="muted" aria-live="polite"></p>
+      <div id="vendorMenuMeals" class="grid"></div>
+    </main>
+    <dialog id="detailsPage" class="food-sheet" aria-labelledby="sheetTitle">
+      <div class="sheet-header">
+        <span class="sheet-handle" aria-hidden="true"></span>
+        <div class="row">
+          <h2 id="sheetTitle">Food details</h2>
+          <button
+            id="closeDetails"
+            type="button"
+            aria-label="Close food details"
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+      <div id="foodDetails" class="sheet-body"></div>
+      <div class="sheet-footer">
+        <div class="quantity">
+          <button id="qtyMinus" type="button" aria-label="Decrease quantity">
+            −</button
+          ><strong id="sheetQty" aria-live="polite">1</strong
+          ><button id="qtyPlus" type="button" aria-label="Increase quantity">
+            +
+          </button>
+        </div>
+        <button id="sheetAdd" class="primary" type="button">Add to Cart</button>
+      </div>
+    </dialog>
+    <main id="cartPage" hidden>
+      <div class="row">
+        <h1>Review Order</h1>
+        <button data-page="homePage">Continue browsing</button>
+      </div>
+      <section class="card" id="customerCard">
+        <h2>Pickup information</h2>
+        <p class="muted" id="guestMessage">
+          Register or log in before confirming your order.
+        </p>
+        <form id="checkout">
+          <label for="customerName">Customer name</label
+          ><input id="customerName" required maxlength="80" />
+          <label for="phoneNumber">Phone number</label
+          ><input
+            id="phoneNumber"
+            type="tel"
+            required
+            placeholder="01XXXXXXXX"
+          />
+          <label for="pickupTime">Pickup time</label
+          ><input id="pickupTime" type="time" required />
+        </form>
+      </section>
+      <h2>Order receipt</h2>
+      <div class="card cart-selection"><label class="cart-select-label"><input type="checkbox" id="selectAllCart"> Select all items</label><small id="cartSelectionCount" aria-live="polite"></small></div>
+      <div id="cartItems"></div>
+      <section class="card">
+        <h2>Payment method</h2>
+        <strong>Pay during pickup</strong>
+        <p class="muted">
+          Pay directly to each vendor when collecting your meal.
+        </p>
+      </section>
+      <section class="card">
+        <h2>Payment summary</h2>
+        <div class="row">
+          <span>Selected food subtotal</span><strong id="cartSubtotal"></strong>
+        </div>
+        <div class="row">
+          <span>Pickup fee</span><strong class="success">FREE</strong>
+        </div>
+      </section>
+      <p id="orderError" class="error" role="alert"></p>
+      <div class="checkout-bar">
+        <div>
+          <small>Selected total</small
+          ><strong class="price" id="cartTotal"></strong>
+        </div>
+        <button id="guestCheckout" class="primary" hidden>
+          Register / Log in</button
+        ><button
+          id="confirmCheckout"
+          class="primary"
+          type="submit"
+          form="checkout"
+        >
+          Confirm order
+        </button>
+      </div>
+    </main>
+    <main id="ordersPage" hidden>
+      <h1>My Orders</h1>
+      <div class="chips" aria-label="Order filter">
+        <button class="active" data-order-tab="active">Active orders</button
+        ><button data-order-tab="history">Order history</button>
+      </div>
+      <p class="muted" id="orderCount" aria-live="polite"></p>
+      <label for="orderDate">Order date (optional)</label><input type="date" id="orderDate"><label for="orderStatus">Status</label><select id="orderStatus"><option>All</option><option>Pending</option><option>Accepted</option><option>Preparing</option><option>Ready for Pickup</option><option>Collected</option><option>Rejected</option></select><div id="orderList"></div>
+    </main>
+    <main id="budgetPage" hidden>
+      <h1>My Budget</h1>
+      <section class="hero">
+        <p>Collected meals today (payment not verified)</p>
+        <h1 id="spending">RM0.00</h1>
+      </section>
+      <section class="card">
+        <label for="dailyLimit">Daily budget (RM)</label><input id="dailyLimit" type="number" min="0" step="0.5"><button id="saveLimit">Save budget</button><p id="spendingCount"></p><p id="remainingBudget"></p>
+        <p>Pay directly to vendors during pickup.</p>
+      </section>
+    </main>
+    <main id="accountPage" hidden>
+      <h1>My Account</h1>
+      <section class="card" id="authPanel">
+        <h2 id="authTitle">Log in</h2>
+        <form id="authForm">
+          <div id="registerFields" hidden>
+            <label for="regName">Full name</label
+            ><input id="regName" maxlength="80" /><label for="regPhone"
+              >Phone number</label
+            ><input id="regPhone" type="tel" />
+          </div>
+          <label for="authEmail">Email</label
+          ><input
+                id="authEmail"
+                type="email"
+                name="email"
+                autocomplete="username"
+                required
+            ><label
+            for="authPassword"
+            >Password</label
+          ><input
+                id="authPassword"
+                type="password"
+                autocomplete="current-password"
+                required
+                minlength="8"
+            >
+          <p id="authError" class="error" role="alert"></p>
+          <button class="primary wide" id="authSubmit">Log in</button>
+        </form>
+        <div class="auth-switch">
+            <button id="authSwitch">Create an account</button>
+        </div>
+      </section>
+      <section class="card" id="profilePanel" hidden>
+        <h2>Student information</h2>
+        <label for="profileEmail">Email address</label>
+        <input
+            type="email"
+            id="profileEmail"
+            class="readonly-email"
+            readonly
+        >
+        <small class="email-note">
+            Your registered email cannot be changed.
+        </small>
+        <label for="profileName">Name</label><input id="profileName" /><label
+          for="profilePhone"
+          >Phone number</label
+        ><input id="profilePhone" type="tel" />
+        <div class="profile-actions">
+    <button class="primary" id="saveProfile">
+        Save details
+    </button>
+
+    <button id="logoutStudent">
+        Log out
+    </button>
+</div>
+      </section>
+      <section class="card settings-card">
+    <h2>Settings &amp; help</h2>
+
+    <div class="settings-list">
+
+        <button class="settings-item" id="themeToggle">
+            <span class="settings-icon">☾</span>
+            <span class="settings-text">
+                <strong>Appearance</strong>
+                <small>Switch between light and dark mode</small>
+            </span>
+            <span class="settings-arrow">›</span>
+        </button>
+
+        <button class="settings-item"
+            onclick="document.getElementById('guide').showModal()">
+            <span class="settings-icon">ⓘ</span>
+            <span class="settings-text">
+                <strong>Pickup guidelines</strong>
+                <small>Learn how to collect your orders</small>
+            </span>
+            <span class="settings-arrow">›</span>
+        </button>
+
+        <a class="settings-item" href="vendor.html">
+            <span class="settings-icon">▤</span>
+            <span class="settings-text">
+                <strong>Vendor Portal</strong>
+                <small>Access the vendor dashboard</small>
+            </span>
+            <span class="settings-arrow">›</span>
+        </a>
+
+    </div>
+</section>
+    </main>
+    <nav class="student-nav">
+      <button data-page="homePage">⌂<span>Home</span></button
+      ><button data-page="ordersPage">▤<span>Orders</span></button
+      ><button data-page="budgetPage">◉<span>Budget</span></button
+      ><button data-page="accountPage">♙<span>Account</span></button>
+    </nav>
+    <dialog id="guide">
+      <h2>Pickup guidelines</h2>
+      <p>
+        1.Choose meals, review your order and submit your pickup request. 
+        <p>2.Wait until your vendor marks the meal Ready for Pickup.</p>
+        <p>3.Collect the meals.</p>
+        <p>4.Go to location and pay the vendor directly. No delivery fees.</p>
+      </p>
+      <button
+        class="primary wide"
+        onclick="document.getElementById('guide').close()"
+      >
+        Understood
+      </button>
+    </dialog>
+    <dialog id="confirmDialog" aria-labelledby="confirmTitle">
+      <h2 id="confirmTitle">Confirm pickup order?</h2>
+      <p id="confirmNames"></p>
+      <p class="price" id="confirmTotal"></p>
+      <p>Payment will be made during pickup.</p>
+      <div class="row">
+        <button id="cancelOrder" type="button" autofocus>Cancel</button
+        ><button id="submitOrder" class="primary" type="button">
+          Confirm order
+        </button>
+      </div>
+    </dialog>
+    <dialog id="successDialog" aria-labelledby="successTitle">
+      <h2 id="successTitle">Order submitted!</h2>
+      <p id="successOrder"></p>
+      <p>Your pickup request is pending vendor acceptance.</p>
+      <button id="viewOrder" class="primary wide">View my orders</button>
+    </dialog>
+    <div id="toast" role="status"></div>
+    <script src="meals.js?v=fkom-fixed-2"></script>
+    <script src="auth.js"></script>
+    <script src="app-dialog.js"></script>
+    <dialog id="notificationDialog" aria-labelledby="notificationTitle"><div class="row"><h2 id="notificationTitle">Notifications</h2><button id="closeNotifications" aria-label="Close notifications">✕</button></div><button id="readNotifications">Mark all as read</button><div id="notificationList"></div></dialog>
+    <script src="script.js?v=selective-checkout-1"></script>
+  <script src="password-toggle.js"></script>
+</body>
+</html>

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>BudgetBites | Dashboard</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="dashboard.css?v=history-1">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#526B45">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<script src="pwa.js" defer></script>
+</head>
+
+<body>
+    <header>
+        <div><strong class="logo">Budget<span>Bites</span></strong><br><small id="vendorPageTitle">Vendor Dashboard</small></div><button
+            id="logout" class="danger">Logout</button>
+    </header>
+    <main>
+        <section class="hero" id="vendorHero">
+            <h1>Welcome back!</h1>
+            <p id="vendorDisplayName"></p>
+        </section>
+        <section id="ordersSection">
+            <label for="vendorDate">Order date</label><input id="vendorDate" type="date"><div id="statistics" class="statistics"></div>
+            <div class="row">
+                <h2>Pickup Orders</h2><button id="refresh">↻ Refresh</button>
+            </div>
+            <div class="chips" id="filters"><button class="active" data-status="All">All</button><button
+                    data-status="Pending">Pending</button><button data-status="Accepted">Accepted</button><button data-status="Preparing">Preparing</button><button data-status="Ready for Pickup">Ready for Pickup</button></div>
+            <div id="vendorOrderList"></div>
+        </section>
+        <section id="historySection" hidden>
+            <h1>Order History</h1>
+            <p class="muted">Review collected and rejected orders.</p>
+            <label for="historyDate">Order date</label>
+            <input id="historyDate" type="date">
+            <button id="historyAllDates" class="secondary" type="button">All dates</button>
+            <div id="historyStatistics" class="statistics"></div>
+            <label for="historyFilter">Order status</label>
+            <select id="historyFilter"><option value="All">All records</option><option value="Collected">Collected</option><option value="Rejected">Rejected</option></select>
+            <h2>Previous Orders</h2>
+            <div id="historyOrderList"></div>
+        </section>
+        <section id="menuManagement" hidden>
+            <h2>Menu Management</h2>
+            <p class="muted">Select a meal to edit its price and availability.</p>
+            <label for="vendorMenuSearch">Search your menu</label>
+            <input id="vendorMenuSearch" type="search" placeholder="Search meals...">
+            <p id="vendorMenuCount" class="muted" aria-live="polite"></p>
+            <div id="vendorMealList"></div>
+        </section>
+    </main>
+    <nav><button data-view="ordersSection" class="active">Dashboard</button><button data-view="historySection">History</button><button data-view="menuManagement">Manage
+            Menu</button><a class="secondary" href="index.html">Student Portal</a></nav>
+    <div id="toast" role="status"></div>
+    <script src="meals.js?v=fkom-fixed-2"></script>
+    <script src="vendor-auth.js"></script>
+    <script src="app-dialog.js"></script>
+    <script src="dashboard.js?v=history-1"></script>
+</body>
+
+</html>

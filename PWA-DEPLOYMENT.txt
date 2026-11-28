@@ -1,0 +1,5 @@
+BudgetBites PWA
+Upload the extracted files (index.html at root) to an HTTPS static host.
+On iPhone open the direct HTTPS link in Safari, Share > Add to Home Screen > Add. Enable Open as Web App if offered. On Android use Chrome > Install app or Add to Home screen.
+Open online first to cache resources. Test offline after the service worker installs. Local accounts and orders are not transferred from localhost or synchronized across devices. Installed iOS storage may be separate from Safari. Use demo credentials.
+For updates increment CACHE in service-worker.js and regenerate ASSETS when adding files. Close all app tabs/windows to allow the new worker to activate.
