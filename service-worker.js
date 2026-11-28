@@ -1,4 +1,4 @@
-const CACHE = "budgetbites-pwa-v2";
+const CACHE = "budgetbites-pwa-v3";
 const ASSETS = [
   "./app-dialog.js",
   "./auth.js",
