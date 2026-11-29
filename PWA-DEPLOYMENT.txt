@@ -1,5 +1,9 @@
-BudgetBites PWA
-Upload the extracted files (index.html at root) to an HTTPS static host.
-On iPhone open the direct HTTPS link in Safari, Share > Add to Home Screen > Add. Enable Open as Web App if offered. On Android use Chrome > Install app or Add to Home screen.
-Open online first to cache resources. Test offline after the service worker installs. Local accounts and orders are not transferred from localhost or synchronized across devices. Installed iOS storage may be separate from Safari. Use demo credentials.
-For updates increment CACHE in service-worker.js and regenerate ASSETS when adding files. Close all app tabs/windows to allow the new worker to activate.
+BudgetBites V4 — Assignment prototype deployment
+1. Back up your existing GitHub repository. Extract this ZIP and upload the files and folders to the existing BudgetBites repository root (index.html at root). Keep the .git directory if using Git locally. Do not upload private credentials or real personal data.
+2. GitHub Settings > Pages: deploy from main branch, / (root), with HTTPS.
+3. Firebase Authentication > Settings > Authorized domains: add syafiqahwardiah.github.io if not present. Keep existing domains. This package uses the existing budgetbites-v4 project; configuration and firestore.rules are unchanged. No migration or rules replacement is required if the previous security rules are already published.
+4. Open https://syafiqahwardiah.github.io/BudgetBites/ and test student, vendor.html and admin.html. If an update notice appears, finish pending work and select Update and reload. Close/reopen tabs if stale.
+5. iPhone: Safari > Share > Add to Home Screen; Android: Chrome > Install app / Add to Home screen. Install the student portal from index.html. Cloud features require internet. Cached shell is not a fully offline application.
+6. Test search, budget filter, cart, checkout, vendor acceptance/rejection, collection, notifications, price/availability updates, admin approval and unauthorized access. Test 320/390/412px and real devices. Verify performance and storyboard alignment. Use authorized demo accounts and simulated orders only; obtain consent for real vendor data and permission for images before public release.
+7. Future features: dynamic catalog and new meal creation are outside this release. Existing vendor applications for new businesses require manual onboarding. Confirm GitHub Pages acceptance with lecturer.
+Validation: local static checks only; live Firebase, actual device testing and public deployment must be verified by the user.

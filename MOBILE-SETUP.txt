@@ -1,0 +1,5 @@
+BudgetBites V4 — Mobile optimization
+Base: BudgetBites_V4_Security_Validation.zip. Firebase configuration and rules unchanged.
+Extract into a fresh folder and stop the old Live Server. Start the new index.html.
+If an older service worker controls the site, finish pending work and close all tabs for that origin, then reopen. If still stale, use DevTools > Application > Service Workers > Update or Unregister, then reload. Do not clear all site data unless necessary.
+Test 320, 390, 412, 768 and desktop widths, all three portals, pickup input, customization sheet, cart, checkout, dark mode, navigation and landscape. Test offline banner and reconnection. Cloud actions require connectivity; offline cached pages do not guarantee Firebase functionality. Images are cached on demand. On HTTPS deployment, install from Safari Share > Add to Home Screen or Android Chrome menu > Install app / Add to Home screen. Existing installed app may need reopening after update. No background push or native splash screen added. Actual iOS/Android and live Firebase tests remain necessary. Local Chromium navigation was blocked by environment policy; JS syntax and archive checks only.

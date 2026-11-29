@@ -1,16 +1,19 @@
 <!doctype html>
 <html lang="en">
   <head>
+<link rel="icon" href="favicon.ico" sizes="any">
+
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <title>BudgetBites | Student</title>
     <link rel="stylesheet" href="style.css" />
   <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#526B45">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script src="pwa.js" defer></script>
-</head>
+<link rel="stylesheet" href="mobile.css"></head>
 
   <body>
     <header class="student-header">
@@ -69,7 +72,7 @@
       </select>
       <div id="vendorCards" class="vendor-cards"></div><div id="vendorBanner"></div><div id="homeBudget" class="card"></div><h2>Affordable meals</h2><label for="categoryFilter">Category</label><select id="categoryFilter"><option value="">All categories</option></select><label for="sortMeals">Sort meals</label><select id="sortMeals"><option value="default">Default</option><option value="low">Price: Low to High</option><option value="high">Price: High to Low</option><option value="name">Name: A–Z</option></select>
       <p id="resultCount" class="muted"></p>
-      <div id="foodContainer" class="grid"></div>
+      <p id="menuSyncStatus" role="status">Connecting to cloud menu…</p><div id="foodContainer" class="grid"></div>
     </main>
     <main id="vendorMenuPage" hidden>
       <button id="backToVendors" type="button">← Back to Browse Vendors</button>
@@ -82,7 +85,7 @@
       <label for="vendorMenuSort">Sort meals</label>
       <select id="vendorMenuSort"><option value="default">Default</option><option value="low">Price: Low to High</option><option value="high">Price: High to Low</option><option value="name">Name: A–Z</option></select>
       <p id="vendorMenuCount" class="muted" aria-live="polite"></p>
-      <div id="vendorMenuMeals" class="grid"></div>
+      <p id="vendorMenuSyncStatus" role="status">Connecting to cloud menu…</p><div id="vendorMenuMeals" class="grid"></div>
     </main>
     <dialog id="detailsPage" class="food-sheet" aria-labelledby="sheetTitle">
       <div class="sheet-header">
@@ -111,7 +114,7 @@
         <button id="sheetAdd" class="primary" type="button">Add to Cart</button>
       </div>
     </dialog>
-    <main id="cartPage" hidden>
+    <main id="cartPage" hidden><p id="cartSyncStatus" role="status"></p>
       <div class="row">
         <h1>Review Order</h1>
         <button data-page="homePage">Continue browsing</button>
@@ -172,7 +175,7 @@
         </button>
       </div>
     </main>
-    <main id="ordersPage" hidden>
+    <main id="ordersPage" hidden><p id="orderSyncStatus" role="status">Connecting to cloud orders…</p>
       <h1>My Orders</h1>
       <div class="chips" aria-label="Order filter">
         <button class="active" data-order-tab="active">Active orders</button
@@ -188,7 +191,7 @@
         <h1 id="spending">RM0.00</h1>
       </section>
       <section class="card">
-        <label for="dailyLimit">Daily budget (RM)</label><input id="dailyLimit" type="number" min="0" step="0.5"><button id="saveLimit">Save budget</button><p id="spendingCount"></p><p id="remainingBudget"></p>
+        <label for="dailyLimit">Daily budget (RM)</label><input id="dailyLimit" type="number" min="0" step="0.5"><button id="saveLimit">Save budget</button><p id="spendingCount"></p><p id="remainingBudget"></p><progress id="budgetProgress" max="100" value="0" style="width:100%;accent-color:#526B45"></progress><p id="budgetWarningText" class="danger"></p><p id="budgetSyncStatus" role="status"></p>
         <p>Pay directly to vendors during pickup.</p>
       </section>
     </main>
@@ -224,6 +227,7 @@
           <button class="primary wide" id="authSubmit">Log in</button>
         </form>
         <div class="auth-switch">
+            <button type="button" id="resetPassword">Forgot password?</button>
             <button id="authSwitch">Create an account</button>
         </div>
       </section>
@@ -329,11 +333,14 @@
       <button id="viewOrder" class="primary wide">View my orders</button>
     </dialog>
     <div id="toast" role="status"></div>
-    <script src="meals.js?v=fkom-fixed-2"></script>
+    <script src="meals.js?v=cloud-menu-1"></script>
+    <script src="cloud-menu.js"></script>
+    <script src="cloud-orders.js?v=notifications1"></script>
+    <script src="cloud-cart.js?v=fix1"></script>
     <script src="auth.js"></script>
     <script src="app-dialog.js"></script>
-    <dialog id="notificationDialog" aria-labelledby="notificationTitle"><div class="row"><h2 id="notificationTitle">Notifications</h2><button id="closeNotifications" aria-label="Close notifications">✕</button></div><button id="readNotifications">Mark all as read</button><div id="notificationList"></div></dialog>
-    <script src="script.js?v=selective-checkout-1"></script>
+    <dialog id="notificationDialog" aria-labelledby="notificationTitle"><div class="row"><h2 id="notificationTitle">Notifications</h2><button id="closeNotifications" aria-label="Close notifications">✕</button></div><button id="readNotifications">Mark all as read</button><p id="notificationSyncStatus" class="muted" role="status"></p><div id="notificationList"></div></dialog>
+    <script src="script.js?v=notifications1"></script>
   <script src="password-toggle.js"></script>
 </body>
 </html>

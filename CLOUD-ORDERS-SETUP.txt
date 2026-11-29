@@ -1,0 +1,6 @@
+BudgetBites V4 — cloud orders (development prototype)
+1. Publish included firestore.rules in the same Firebase project. Keep existing collections.
+2. Open this folder with Live Server. Use separate browsers for student and approved vendor.
+3. Place a selected meal order. Check orders collection and vendor dashboard. Change status through all steps; check student tracking and history. Test rejection separately. Test multi-vendor checkout (one independent order per vendor, atomic batch). Test unauthorized reads/updates with Rules Playground or emulator before deployment.
+4. Old local orders are not imported. Cart, budget limit and notification read state remain local. Spending is calculated from cloud collected orders. Notifications observe latest status while open; no push or durable event log.
+5. Rules enforce ownership, initial status, allowed transitions and basic item shape, but do not independently verify catalog prices, option selections, availability or totals. Checkout checks the current client catalog only. A trusted backend must validate these before real public use. Do not deploy for real transactions yet. Firebase rules and live integration not tested here.

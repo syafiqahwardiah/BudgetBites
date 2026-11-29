@@ -1,78 +1,27 @@
-const CACHE = "budgetbites-pwa-v3";
+const CACHE = "budgetbites-v4-final-1";
 const ASSETS = [
+  "./favicon.ico",
+  "./admin-auth.js",
+  "./admin-dashboard.html",
+  "./admin-dashboard.js",
+  "./admin.css",
+  "./admin.html",
   "./app-dialog.js",
   "./auth.js",
+  "./cloud-cart.js",
+  "./cloud-menu.js",
+  "./cloud-orders.js",
   "./dashboard.css",
   "./dashboard.html",
   "./dashboard.js",
+  "./firebase-config.js",
   "./icons/apple-touch-icon.png",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
-  "./images/americano-cafe-and-co.jpg",
-  "./images/americano.jpg",
-  "./images/belgian-chocolate.jpg",
-  "./images/bihun-goreng.jpg",
-  "./images/black-pepper-chicken-with-rice.jpg",
-  "./images/black-tea.jpg",
-  "./images/buttermilk-chicken-with-rice.jpg",
-  "./images/caffe-latte.jpg",
-  "./images/cappuccino-milkshake.jpg",
-  "./images/cappuccino.jpg",
-  "./images/caramel-macchiato.jpg",
-  "./images/chicken-chop.jpg",
-  "./images/chicken-porridge.jpg",
-  "./images/chocolate-milkshake.jpg",
-  "./images/danish.jpg",
-  "./images/dessert-croissants.jpg",
-  "./images/espresso.webp",
-  "./images/fizzy-mojito-series.jpg",
-  "./images/fruit-milkshake.jpg",
-  "./images/fruit-smoothie.jpg",
-  "./images/fruit-yogurt.jpg",
-  "./images/latte.jpg",
-  "./images/lemon-tea.jpg",
-  "./images/locations/budak-flat.png",
-  "./images/locations/cafe-fkom.png",
-  "./images/locations/cafe-ftkee.png",
-  "./images/locations/cafe-ftkpm.png",
-  "./images/locations/he-and-she.png",
-  "./images/locations/images.jpg",
-  "./images/locations/pap-lot-1.png",
-  "./images/locations/pap-lot-2.png",
-  "./images/maggi-goreng.jpg",
-  "./images/matcha-green-tea-milkshake.jpg",
-  "./images/matcha-green-tea.jpg",
-  "./images/mee-goreng.jpg",
-  "./images/mint-tea.jpg",
-  "./images/mocha-milkshake.jpg",
-  "./images/mocha.jpg",
-  "./images/muffins.jpg",
-  "./images/mushroom-soup.jpg",
-  "./images/nasi-ayam.jpg",
-  "./images/nasi-berlauk.jpg",
-  "./images/nasi-bujang.jpg",
-  "./images/nasi-goreng.jpg",
-  "./images/nasi-kukus.jpg",
-  "./images/nasi-lemak-pandan-ayam.jpg",
-  "./images/nasi-lemak.jpg",
-  "./images/placeholder.svg",
-  "./images/purple-sweet-potato-milkshake.jpg",
-  "./images/purple-sweet-potato.jpg",
-  "./images/roti-canai.jpg",
-  "./images/shawarma.jpg",
-  "./images/spaghetti-aglio-olio.jpg",
-  "./images/spaghetti-bolognese.jpg",
-  "./images/spaghetti-carbonara.jpg",
-  "./images/spaghetti.jpg",
-  "./images/sparkling-soda.jpg",
-  "./images/tea.jpg",
-  "./images/vanilla-milkshake.jpg",
-  "./images/vanilla.jpg",
-  "./images/white-mocha-milkshake.jpg",
-  "./images/white-mocha.jpg",
   "./index.html",
   "./manifest.json",
   "./meals.js",
+  "./mobile.css",
   "./password-toggle.js",
   "./pwa.js",
   "./script.js",
@@ -85,22 +34,25 @@ const ASSETS = [
   "./vendor.js"
 ];
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS.map(url => new Request(url,{cache:'reload'})))));
 });
+self.addEventListener('message', event => { if(event.data?.type==='SKIP_WAITING') self.skipWaiting(); });
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('budgetbites-pwa-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('budgetbites-') && key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', event => {
-  const request = event.request;
-  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin || !request.url.startsWith(self.registration.scope)) return;
-  event.respondWith(fetch(request).then(response => {
-    if (response.ok) {
-      const copy = response.clone();
-      event.waitUntil(caches.open(CACHE).then(cache => cache.put(request, copy)).catch(() => {}));
-    }
-    return response;
-  }).catch(async () => {
-    const cache = await caches.open(CACHE);
-    return await cache.match(request, {ignoreSearch: true}) || (request.mode === 'navigate' && new URL(request.url).pathname === new URL(self.registration.scope).pathname ? await cache.match('./index.html') : undefined) || new Response('Offline resource unavailable', {status: 503});
-  }));
+  const request=event.request, url=new URL(request.url);
+  if(request.method!=='GET' || url.origin!==self.location.origin || !request.url.startsWith(self.registration.scope)) return;
+  const relative='./'+request.url.slice(self.registration.scope.length).split('?')[0];
+  const shell=ASSETS.includes(relative) || relative==='./';
+  const image=relative.startsWith('./images/') && request.destination==='image';
+  if(!shell && !image) return;
+  event.respondWith((async()=>{
+    const cache=await caches.open(CACHE);
+    const key=relative==='./'?'./index.html':relative;
+    const cached=await cache.match(key);
+    if(cached) return cached;
+    try { const response=await fetch(request); if(response.ok) await cache.put(key,response.clone()).catch(()=>{}); return response; }
+    catch { return new Response('Offline resource unavailable. Reconnect to the internet.',{status:503,headers:{'Content-Type':'text/plain'}}); }
+  })());
 });

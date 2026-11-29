@@ -1,0 +1,7 @@
+1. Publish firestore.rules in existing Firebase project. Do not delete records.
+2. Authentication > Users > Add user. Use a separate administrator email and strong password. Copy UID.
+3. Firestore > Start collection admins > document ID = UID > field active (boolean) = true. Save.
+4. Open admin.html with Live Server and sign in. No public admin registration.
+5. Test a pending existing vendor application (unassigned cafeteria). Approve; verify vendorOwners and vendorApplications and adminActivity. Test rejection on another pending application. Rejected vendors cannot sign in. New vendor applications can be reviewed/rejected but cannot be approved until catalog onboarding is implemented. Existing approved vendors are unchanged.
+6. Test non-admin login and direct admin-dashboard.html access; test Firestore denial for non-admin list and writes. Revoke admin by setting active=false in console.
+7. Reports use existing order totals, which are not yet trusted server-side. Today's order counts use creation date; today's collected sales use update date, Malaysia time. No student/order editing, vendor reassignment or suspension. Activity records are append-only via client rules but not a tamper-proof comprehensive audit trail. Dashboard loads full collections for prototype scale; pagination needed before public deployment. Live Firebase rules and integration not tested here.

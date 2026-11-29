@@ -2,17 +2,20 @@
 <html lang="en">
 
 <head>
+<link rel="icon" href="favicon.ico" sizes="any">
+
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <title>BudgetBites | Vendor Login</title>
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="vendor.css">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#526B45">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script src="pwa.js" defer></script>
-</head>
+<link rel="stylesheet" href="mobile.css"></head>
 
 <body>
     <main class="login-container">
@@ -22,17 +25,17 @@
             <h1 id="vendorTitle">Welcome back!</h1>
             <p id="vendorIntro">Sign in to manage meals and pickup orders.</p>
             <form id="loginForm">
-                <label for="vendorName">Select vendor</label><select id="vendorName" required><option value="">Choose your vendor</option></select>
-                <div id="vendorRegisterFields" hidden>
+                <div id="vendorSelectFields" hidden><label for="vendorName">Select vendor</label><select id="vendorName" required><option value="">Choose your vendor</option></select></div>
+                <label for="vendorEmail">Email address</label><input id="vendorEmail" type="email" autocomplete="email" required><div id="vendorRegisterFields" hidden>
                     <label for="managerName">Owner or manager name</label><input id="managerName" autocomplete="name">
-                    <label for="vendorEmail">Email address</label><input id="vendorEmail" type="email" autocomplete="email">
+                    
                     <label for="vendorPhone">Phone number</label><input id="vendorPhone" type="tel" autocomplete="tel">
                 </div>
                 <label for="vendorPassword">Password</label><input id="vendorPassword" type="password" minlength="8" autocomplete="current-password" required>
                 <div id="vendorConfirmFields" hidden><label for="vendorConfirm">Confirm password</label><input id="vendorConfirm" type="password" autocomplete="new-password"></div>
                 <p id="loginError" class="error" role="alert"></p><button id="vendorSubmit" class="primary wide">Sign In</button>
             </form>
-            <button type="button" id="vendorSwitch" class="wide">Create Vendor Account</button>
+            <button type="button" id="vendorReset" class="wide">Forgot password?</button><button type="button" id="vendorSwitch" class="wide">Create Vendor Account</button>
             <div class="join-vendor"><h2>Your business is not listed?</h2><p class="muted">Help students discover affordable meals.</p><a class="join-link" href="vendor-apply.html">Become a Vendor</a></div>
             <a href="index.html" class="back-portal"> ← Back to Student Portal</a>
         </section>

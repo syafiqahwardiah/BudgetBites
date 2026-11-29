@@ -1,0 +1,9 @@
+1. Publish the included firestore.rules (retains student rules).
+2. Run vendor.html on Live Server. Register using a different email from the student account.
+3. Verify Authentication Users and Firestore vendorApplications/{uid}. Pending Review must deny dashboard access.
+4. After independently verifying ownership, in Firebase Console edit the application: status (string) = Approved; add assignedVendor (string) = exact existing cafeteria name from meals.js.
+5. Create collection vendorOwners, document ID = exact cafeteria name, field uid (string) = application document UID. Do not overwrite an existing owner without verifying transfer. One document per cafeteria.
+6. Sign in with vendor email/password. Test reset, logout, pending/rejected/suspended access, and direct dashboard URL. To suspend, set status Suspended or remove assignment.
+7. New business applications are stored but require adding the cafeteria/menu to the code before approval. Do not approve a new business against an unrelated cafeteria.
+8. Student and vendor sessions are separate. Menus/orders remain local demo data; do not use real customer orders until cloud authorization is implemented. No client can approve applications or write ownership documents.
+9. Rules and live Firebase flows require manual testing. Keep V3 deployed separately.

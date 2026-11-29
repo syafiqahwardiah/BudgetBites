@@ -1,23 +1,19 @@
-const vendor = currentVendor();
-if (!vendor || !getMeals().some((m) => m.vendor === vendor.name)) {
-  location.replace("vendor.html");
-} else {
-  initDashboard();
-}
-function initDashboard() {
+// Require a fresh server-approved assignment before showing local demo data.
+(async()=>{try{const vendor=await currentVendor();if(!vendor)throw Error('Access unavailable');initDashboard(vendor);document.body.hidden=false;const {auth,db,a,f}=await vendorCloud;const uid=vendor.id;const revoke=()=>{document.body.hidden=true;location.replace('vendor.html');};a.onAuthStateChanged(auth,u=>{if(u?.uid!==uid)revoke();});f.onSnapshot(f.doc(db,'vendorApplications',uid),s=>{if(s.data()?.status!=='Approved'||s.data()?.assignedVendor!==vendor.name)revoke();},revoke);f.onSnapshot(f.doc(db,'vendorOwners',vendor.name),s=>{if(s.data()?.uid!==uid)revoke();},revoke);}catch{location.replace('vendor.html');}})();
+function initDashboard(vendor) {
   const $ = (id) => document.getElementById(id);
   let filter = "All",
     view = "ordersSection";
   const own = (o) => o.items.filter((m) => m.vendor === vendor.name);
   $("vendorDisplayName").textContent = vendor.name;
   function renderOrders() {
-    const orders = read(ORDER_KEY, []).filter((o) => own(o).length && (!$("vendorDate").value || orderDay(o)===$("vendorDate").value));
+    const orders = cloudOrders.filter((o) => own(o).length && (!$("vendorDate").value || orderDay(o)===$("vendorDate").value));
     $("statistics").innerHTML = ["All", ...pickupSteps, "Rejected"]
       .map(
         (s) =>
           `<div class="stat"><strong>${s === "All" ? orders.length : orders.filter((o) => s==="Accepted"?acceptedStates.includes(vendorStatus(o,vendor.name)):vendorStatus(o, vendor.name) === s).length}</strong><small>${s === "All" ? "Total orders" : s}</small></div>`,
       )
-      .join("")+`<div class="stat"><strong>${formatPrice(orders.filter(o=>vendorStatus(o,vendor.name)==="Collected").flatMap(own).reduce((n,m)=>n+m.price*m.quantity,0))}</strong><small>Collected sales</small></div>`;
+      .join("")+`<div class="stat sales-stat"><strong>${formatPrice(orders.filter(o=>vendorStatus(o,vendor.name)==="Collected").flatMap(own).reduce((n,m)=>n+m.price*m.quantity,0))}</strong><small>Collected sales</small></div>`;
     $("vendorOrderList").innerHTML =
       [...orders]
         .reverse()
@@ -36,7 +32,7 @@ function initDashboard() {
               (m) =>
                 `<div class="meal-row">${picture(m)}
               <div>
-              <h3>${esc(m.name)} × ${m.quantity}
+              <h3>${esc(orderMealName(m))} × ${m.quantity}
               </h3>
               <p>${esc(m.location)}</p>${m.note?`<p>Note: ${esc(m.note)}</p>`:""}
               <p class="price">${formatPrice(m.price * m.quantity)}
@@ -62,13 +58,13 @@ function initDashboard() {
           }${history ? "</details>" : ""}</article>`;
           }
   function renderHistory() {
-    const orders = read(ORDER_KEY, []).filter(o => own(o).length &&
+    const orders = cloudOrders.filter(o => own(o).length &&
       ["Collected", "Rejected"].includes(vendorStatus(o, vendor.name)) &&
       (!$("historyDate").value || orderDay(o) === $("historyDate").value));
     const collected = orders.filter(o => vendorStatus(o, vendor.name) === "Collected");
     const rejected = orders.length - collected.length;
     const sales = collected.flatMap(own).reduce((n,m) => n + m.price*m.quantity, 0);
-    $("historyStatistics").innerHTML = [["Total records",orders.length],["Collected orders",collected.length],["Rejected orders",rejected],["Collected sales",formatPrice(sales)]].map(([label,value]) => `<div class="stat"><strong>${value}</strong><small>${label}</small></div>`).join("");
+    $("historyStatistics").innerHTML = [["Total records",orders.length],["Collected orders",collected.length],["Rejected orders",rejected],["Collected sales",formatPrice(sales)]].map(([label,value]) => `<div class="stat ${label === "Collected sales" ? "sales-stat" : ""}"><strong>${value}</strong><small>${label}</small></div>`).join("");
     const status = $("historyFilter").value;
     $("historyOrderList").innerHTML = [...orders].reverse().filter(o => status === "All" || vendorStatus(o,vendor.name) === status).map(o => orderCard(o,true)).join("") || '<p class="empty">No order records found.</p>';
   }
@@ -81,28 +77,7 @@ function initDashboard() {
     } else if (["Accepted", "Collected"].includes(status)) {
       if (!await appDialog({title:status === "Accepted" ? "Accept Order?" : "Mark as Collected?", message:status === "Accepted" ? "Confirm you can prepare this order for pickup." : "Confirm the student has collected and paid for the order.", action:status === "Accepted" ? "Accept Order" : "Mark Collected"})) return;
     }
-    const orders = read(ORDER_KEY, []),
-      o = orders.find((o) => o.id === id);
-    if (
-      !o ||
-      !own(o).length ||
-      !nextStatuses(vendorStatus(o, vendor.name)).includes(status)
-    ) {
-      renderOrders();
-      return;
-    }
-    const names = [...new Set(o.items.map((m) => m.vendor))];
-    o.vendorStatuses = Object.fromEntries(
-      names.map((n) => [n, vendorStatus(o, n)]),
-    );
-    if(status==="Rejected") o.rejectionReasons={...o.rejectionReasons,[vendor.name]:reason};
-    o.vendorStatuses[vendor.name] = status;
-    o.vendorUpdatedAt = {
-      ...o.vendorUpdatedAt,
-      [vendor.name]: new Date().toISOString(),
-    };
-    o.status = overallStatus(o);
-    write(ORDER_KEY, orders);
+    try { await changeCloudOrder(id,status,reason); } catch(e){toast(e.message||'Unable to update order.');return;}
     renderOrders();
     toast("Order " + status.toLowerCase() + ".");
   }
@@ -141,7 +116,7 @@ function initDashboard() {
       });
     } else if (expandedMeal === id) expandedMeal = null;
   }, true);
-  $("vendorMealList").onsubmit = (e) => {
+  $("vendorMealList").onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target,
       price = Number(f.elements.price.value),
@@ -156,10 +131,10 @@ function initDashboard() {
     m.price = Math.round(price * 100) / 100;
     m.available = f.elements.available.value === "true";
     m.description=f.elements.description.value.trim(); (m.groups||[]).forEach((g,i)=>g.options.forEach((o,j)=>{o.price=Number(f.elements[`p${i}_${j}`].value);o.available=f.elements[`a${i}_${j}`].checked;}));
-    saveMeals(meals);
-    expandedMeal = m.id;
-    renderMenu();
-    toast(m.name + " updated.");
+    const button=f.querySelector('button'); button.disabled=true;
+    try { await saveCloudMeal(m); expandedMeal=m.id; renderMenu(); toast(m.name + " updated in cloud."); }
+    catch(err) { toast(err.message || 'Menu update failed.'); }
+    finally { button.disabled=false; }
   };
   document.querySelectorAll("[data-status]").forEach(
     (b) =>
@@ -199,17 +174,23 @@ function initDashboard() {
   $("refresh").onclick = renderOrders;
   $("logout").onclick = async () => {
     if (!await appDialog({title:"Log out?",message:"You can sign in again at any time.",action:"Log out"})) return;
-    sessionStorage.removeItem("loggedInVendor");
+    await vendorLogout();
     location.replace("vendor.html");
   };
   window.addEventListener("storage", (e) => {
     if (e.key === ORDER_KEY) { if (view === "ordersSection") renderOrders(); else if (view === "historySection") renderHistory(); }
   });
-  window.addEventListener("pageshow", () => {
-    if (!currentVendor())
+  window.addEventListener("pageshow", async () => {
+    if (!(await currentVendor().catch(()=>null)) || (await currentVendor().catch(()=>null))?.name !== vendor.name)
       location.replace("vendor.html");
     else if (view === "ordersSection") renderOrders();
     else if (view === "historySection") renderHistory();
   });
   renderOrders();
+  vendorCloud.then(({db,f})=>watchOrders(db,f,"vendor",vendor.name,()=>{ $("orderSyncStatus").textContent=ordersReady?"Cloud orders connected.":"Orders offline or syncing.";if(view==="ordersSection")renderOrders();else if(view==="historySection")renderHistory();}));
+  vendorCloud.then(({db,f})=>startCloudMenu(db,f,()=>{
+    $("menuSyncStatus").textContent=cloudMenuReady?'Cloud menu connected.':'Menu offline or syncing; saving unavailable.';
+    // Avoid replacing a form while the vendor is editing it.
+    if(view==='menuManagement' && !$("vendorMealList").querySelector('details[open]')) renderMenu();
+  })).catch(()=>{$("menuSyncStatus").textContent='Cloud menu unavailable.';});
 }

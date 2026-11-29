@@ -2705,17 +2705,7 @@ function write(key, value) {
   localStorage.setItem(key, JSON.stringify(value));
 }
 function getMeals() {
-  const meals = read(MEAL_STORAGE_KEY, defaultMeals.map((m) => ({ ...m })));
-  const meal = meals.find(m => m.vendor === "Cafe FKOM" && m.name === "Nasi Goreng");
-  if (meal && meal.groups?.length) {
-    meal.price = meal.groups.find(g => g.name === "Variation")?.options.find(o => o.name === "Biasa")?.price ?? 5;
-    meal.groups = [];
-    write(MEAL_STORAGE_KEY, meals);
-  }
-  return meals;
-}
-function saveMeals(meals) {
-  write(MEAL_STORAGE_KEY, meals);
+  return defaultMeals.map(m => typeof cloudMenuOverrides === 'undefined' ? structuredClone(m) : applyMenuOverride(structuredClone(m), cloudMenuOverrides.get(menuKey(m))));
 }
 function formatPrice(n) {
   return "RM" + Number(n).toFixed(2);
@@ -2730,7 +2720,7 @@ function esc(s) {
   );
 }
 function picture(m) {
-  return `<img class="food-image" src="${esc(m.image)}" alt="${esc(m.name)}" onerror="this.onerror=null;this.src='images/placeholder.svg'">`;
+  return `<img loading="lazy" decoding="async" class="food-image" src="${esc(m.image)}" alt="${esc(m.name)}" onerror="this.onerror=null;this.src='images/placeholder.svg'">`;
 }
 function vendorStatus(o, v) {
   return o.vendorStatuses?.[v] || o.status || "Pending";
@@ -2764,4 +2754,6 @@ function directions(name){const v=vendorInfo(name);return v?`<a class="direction
 function minimum(m){return m.price+(m.groups||[]).filter(g=>!g.multi).reduce((s,g)=>s+Math.min(...g.options.filter(o=>o.available).map(o=>o.price)),0);}
 function day(d=new Date()){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
 function orderDay(o){return o.createdAt?day(new Date(o.createdAt)):day(new Date(Number(o.id.replace('BB-',''))));}
-function configured(m,choices){if(Object.keys(choices).some(k=>!(m.groups||[]).some(g=>g.name===k)))return null;let price=m.price;for(const g of m.groups||[]){const names=choices[g.name]||[];if(!g.multi&&names.length!==1)return null;for(const n of names){const o=g.options.find(x=>x.name===n&&x.available);if(!o)return null;price+=o.price*(g.name==='Flavour add-on'&&choices.Preparation?.[0]==='Cold'?2:1);if(g.name==='Flavour add-on'&&choices.Preparation?.[0]==='Blend')return null;}}return Math.round(price*100)/100;}
+function configured(m,choices){if(Object.keys(choices).some(k=>!(m.groups||[]).some(g=>g.name===k)))return null;let price=m.price;for(const g of m.groups||[]){const names=choices[g.name]||[];if(!Array.isArray(names)||new Set(names).size!==names.length)return null;if(!g.multi&&names.length!==1)return null;for(const n of names){const o=g.options.find(x=>x.name===n&&x.available);if(!o)return null;price+=o.price*(g.name==='Flavour add-on'&&choices.Preparation?.[0]==='Cold'?2:1);if(g.name==='Flavour add-on'&&choices.Preparation?.[0]==='Blend')return null;}}return Math.round(price*100)/100;}
+
+function orderMealName(m){const names=Object.values(m.choices||{}).flat();return names.length&&!m.name.includes(" — ")?m.name+" — "+names.join(", "):m.name;}

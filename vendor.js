@@ -6,43 +6,40 @@ document.body.classList.toggle('dark', read('budgetBitesDark', false));
 let registering = false;
 function vendorMode() {
   $('vendorTitle').textContent = registering ? 'Create Vendor Account' : 'Welcome back!';
-  $('vendorIntro').textContent = registering ? 'Register your campus vendor for this prototype.' : 'Sign in to manage meals and pickup orders.';
-  $('vendorRegisterFields').hidden = $('vendorConfirmFields').hidden = !registering;
-  for (const id of ['managerName','vendorEmail','vendorPhone','vendorConfirm']) $(id).required = registering;
+  $('vendorIntro').textContent = registering ? 'Apply for verified access to your campus vendor.' : 'Sign in to manage meals and pickup orders.';
+  $('vendorRegisterFields').hidden = $('vendorConfirmFields').hidden = $('vendorSelectFields').hidden = !registering;
+  for (const id of ['managerName','vendorPhone','vendorConfirm','vendorName']) $(id).required = registering;
   $('vendorPassword').autocomplete = registering ? 'new-password' : 'current-password';
-  $('vendorSubmit').textContent = registering ? 'Register' : 'Sign In';
+  $('vendorSubmit').textContent = registering ? 'Submit application' : 'Sign In';
   $('vendorSwitch').textContent = registering ? 'Already registered? Sign In' : 'Create Vendor Account';
+  $('vendorReset').hidden = registering;
   $('vendorPassword').value = $('vendorConfirm').value = '';
   $('loginError').textContent = '';
 }
 $('vendorSwitch').onclick = () => { registering = !registering; vendorMode(); };
 $('loginForm').onsubmit = async e => {
   e.preventDefault();
-  const error = $('loginError'), button = $('vendorSubmit');
-  error.textContent = ''; button.disabled = $('vendorSwitch').disabled = true;
+  const error=$('loginError'), button=$('vendorSubmit');
+  error.textContent=''; button.disabled=$('vendorSwitch').disabled=true;
   try {
-    const name = select.value, password = $('vendorPassword').value;
-    if (!vendors.includes(name)) throw Error('Choose a valid vendor.');
-    if (password.length < 8) throw Error('Use at least 8 characters.');
-    let account = vendorAccounts().find(a => a.name === name);
+    const {auth,db,a,f}=await vendorCloud;
+    const email=$('vendorEmail').value.trim().toLowerCase(), password=$('vendorPassword').value;
     if (registering) {
-      if (account) throw Error('This vendor already has an account. Please sign in.');
-      const manager = $('managerName').value.trim(), email = $('vendorEmail').value.trim().toLowerCase(), phone = $('vendorPhone').value.trim();
-      if (!manager || !email || !/^01[0-9]{8,9}$/.test(phone)) throw Error('Enter your name, email and valid Malaysian mobile number.');
-      if (password !== $('vendorConfirm').value) throw Error('Passwords do not match.');
-      const salt = crypto.randomUUID();
-      const hash = await vendorHash(password, salt);
-      const accounts = vendorAccounts();
-      if (accounts.some(a => a.name === name)) throw Error('This vendor already has an account.');
-      if (accounts.some(a => a.email === email)) throw Error('This email is already registered.');
-      account = {id:crypto.randomUUID(), name, manager, email, phone, salt, hash};
-      write(VENDOR_ACCOUNTS_KEY, [...accounts, account]);
+      const business=select.value, manager=$('managerName').value.trim(), phone=$('vendorPhone').value.trim();
+      if (!vendors.includes(business)||!manager||manager.length>100||!/^01[0-9]{8,9}$/.test(phone)) throw Error('Enter valid vendor, manager and Malaysian mobile number.');
+      if(password.length<8||password!==$('vendorConfirm').value) throw Error('Use at least 8 characters and matching passwords.');
+      await submitVendorApplication(email,password,{business,manager,phone,kind:'existing',pickup:'',map:'',category:'',description:''});
+      registering=false; vendorMode(); error.textContent='Application submitted. Await administrator approval before signing in.';
     } else {
-      if (!account || await vendorHash(password, account.salt) !== account.hash) throw Error('Incorrect vendor or password. Register first if needed.');
+      await a.signInWithEmailAndPassword(auth,email,password);
+      const snap=await f.getDocFromServer(f.doc(db,'vendorApplications',auth.currentUser.uid));
+      if (!snap.exists()) throw Error('No vendor application found for this account.');
+      if(snap.data().status!=='Approved') throw Error('Application status: '+snap.data().status+'. '+(snap.data().reviewReason||'Dashboard access is unavailable.'));
+      if(!await currentVendor()) throw Error('Vendor assignment is not active. Contact the administrator.');
+      location.href='dashboard.html';
     }
-    sessionStorage.setItem(VENDOR_SESSION_KEY, JSON.stringify({id:account.id,name:account.name}));
-    location.href = 'dashboard.html';
-  } catch (err) { error.textContent = err.message || 'Unable to sign in.'; }
-  finally { button.disabled = $('vendorSwitch').disabled = false; }
+  } catch(err) {await vendorLogout().catch(()=>{});error.textContent=err.code==='auth/email-already-in-use'?'Email already registered. Use a separate vendor email.':err.code?.startsWith('auth/')?'Unable to authenticate. Check your details and connection.':err.message;}
+  finally {button.disabled=$('vendorSwitch').disabled=false;}
 };
+$('vendorReset').onclick=async()=>{const error=$('loginError');if(!$('vendorEmail').value||!$('vendorEmail').checkValidity()){error.textContent='Enter your registered email first.';return;}try{const {auth,a}=await vendorCloud;await a.sendPasswordResetEmail(auth,$('vendorEmail').value.trim());error.textContent='If an account exists, check your email for a reset link.';}catch{error.textContent='Unable to request reset. Try again.';}};
 vendorMode();

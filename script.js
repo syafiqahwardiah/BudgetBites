@@ -1,6 +1,6 @@
 let meals = getMeals(),
   cart = read(studentCartKey(), []),
-  orders = read(ORDER_KEY, []),
+  orders = cloudOrders,
   page = "homePage",
   budget = "all",
   selectedId = null,
@@ -9,6 +9,7 @@ let meals = getMeals(),
 
 const $ = (id) => document.getElementById(id);
 function showPage(id) {
+  syncStudentOrders();
   if (["ordersPage", "budgetPage"].includes(id) && !currentStudent()) {
     authReturn = id;
     id = "accountPage";
@@ -47,7 +48,7 @@ function displayMeals() {
       (max === "" || minimum(m) <= Number(max)),
   );
   const sort = $("sortMeals").value; if(sort==='low')list.sort((a,b)=>minimum(a)-minimum(b)); if(sort==='high')list.sort((a,b)=>minimum(b)-minimum(a)); if(sort==='name')list.sort((a,b)=>a.name.localeCompare(b.name));
-  const v=vendorInfo($("vendorFilter").value); $("vendorBanner").innerHTML=v?`<section class="card"><img class="vendor-banner" src="${esc(v.image)}" alt="${esc(v.name)}"><h2>${esc(v.name)}</h2><p>${esc(v.location)}</p>${directions(v.name)}</section>`:''; renderHomeBudget();
+  const v=vendorInfo($("vendorFilter").value); $("vendorBanner").innerHTML=v?`<section class="card"><img decoding="async" class="vendor-banner" src="${esc(v.image)}" alt="${esc(v.name)}"><h2>${esc(v.name)}</h2><p>${esc(v.location)}</p>${directions(v.name)}</section>`:''; renderHomeBudget();
   $("resultCount").textContent = list.length + " meals found";
   $("foodContainer").innerHTML =
     list
@@ -110,25 +111,29 @@ $("detailsPage").addEventListener("click", (e) => {
 $("detailsPage").addEventListener("close", () => {
   selectedId = null;
 });
-function saveCart() {
-  write(studentCartKey(), cart);
+function updateCartCount() {
   $("cartCount").textContent = cart.reduce((n, m) => n + m.quantity, 0) || "";
 }
-function addToCart() {
+async function saveCart() {
+  if(currentStudent()) return persistCloudCart(structuredClone(cart));
+  write(studentCartKey(),cart);updateCartCount();return true;
+}
+async function addToCart() {
+  if(!canEditCart())return;
   const m = getMeals().find((m) => m.id === selectedId);
   if (!m?.available) {
     toast("Meal is no longer available.");
     renderDetails();
     return;
   }
-  cart = read(studentCartKey(), []);
+  cart = currentStudent()?structuredClone(cloudCart):read(studentCartKey(), []);
   const choices=selectedChoices(), price=configured(m,choices), note=$("mealNote").value.trim(); if(price===null)return; const lineKey=JSON.stringify([m.id,choices,note]); const existing=cart.find(i=>i.lineKey===lineKey);
   if (existing) {
     existing.quantity = Math.min(20, existing.quantity + quantity);
   } else {
     cart.push({ ...m, price, choices, note, lineKey, quantity, name:m.name+(Object.values(choices).flat().length?" — "+Object.values(choices).flat().join(", "):"") });
   }
-  saveCart();
+  if(!await saveCart())return;
   $("detailsPage").close();
   toast("Added to cart.");
 }
@@ -139,16 +144,17 @@ function calculateTotal() {
   return selectedCart().reduce((n, m) => n + m.price * m.quantity, 0);
 }
 let checkoutStudent = null;
-let reviewedOrder = null;
-function selectCartItems(indices, checked) {
-  const latest = read(studentCartKey(), []);
-  if (JSON.stringify(latest) !== JSON.stringify(cart)) { displayCart(); return; }
+let reviewedOrder = null, submittingOrder=false;
+async function selectCartItems(indices, checked) {
+  if(!canEditCart()){displayCart();return;}
+  const latest = currentStudent()?structuredClone(cloudCart):read(studentCartKey(), []);
+  if (cartFingerprint(latest) !== cartFingerprint(cart)) { displayCart(); return; }
   indices.forEach(i => { if (cart[i]) cart[i].selected = checked; });
-  saveCart();
+  await saveCart();
   displayCart();
 }
 function displayCart() {
-  cart = read(studentCartKey(), []);
+  cart = currentStudent()?structuredClone(cloudCart):read(studentCartKey(), []);
   const groups = new Map();
   for (const m of cart) {
     const key = JSON.stringify([m.vendor, m.location]);
@@ -185,7 +191,8 @@ function displayCart() {
   $("guestMessage").hidden = !!student;
   $("guestCheckout").hidden = !!student || !cart.length;
   $("confirmCheckout").hidden = !student;
-  $("confirmCheckout").disabled = !selectedCount;
+  $("confirmCheckout").disabled = !selectedCount || (!!student && (!cartReady || cartBusy));
+  cartStatus();
   $("guestCheckout").disabled = !selectedCount;
   if (student && checkoutStudent !== student.id) {
     $("customerName").value = student.name;
@@ -193,22 +200,24 @@ function displayCart() {
   }
   checkoutStudent = student?.id || null;
 }
-function updateCartQuantity(id, n) {
-  cart = read(studentCartKey(), []);
+async function updateCartQuantity(id, n) {
+  if(!canEditCart())return;
+  cart = currentStudent()?structuredClone(cloudCart):read(studentCartKey(), []);
   const m = cart[id];
   if (m) m.quantity = Math.max(1, Math.min(20, m.quantity + n));
-  saveCart();
+  await saveCart();
   displayCart();
 }
 async function removeItem(id) {
-  const key = studentCartKey(), before = read(key, []), item = before[id];
+  if(!canEditCart())return;
+  const key = studentCartKey(), before = currentStudent()?structuredClone(cloudCart):read(key, []), item = before[id];
   if (!item || !await appDialog({title:"Remove meal?",message:"Remove " + item.name + " from your cart?",action:"Remove",danger:true})) return;
-  if (key !== studentCartKey() || JSON.stringify(read(key, [])) !== JSON.stringify(before)) { displayCart(); return; }
+  if (!canEditCart() || key !== studentCartKey() || cartFingerprint(currentStudent()?cloudCart:read(key, [])) !== cartFingerprint(before)) { displayCart(); return; }
   cart = before.filter((m,i) => i !== id);
-  saveCart();
+  await saveCart();
   displayCart();
 }
-function placeOrder(event, confirmed = false) {
+async function placeOrder(event, confirmed = false) {
   event?.preventDefault();
   const student = currentStudent();
   if (!student) {
@@ -218,13 +227,15 @@ function placeOrder(event, confirmed = false) {
   }
   const error = $("orderError");
   error.textContent = "";
-  cart = read(studentCartKey(), []);
+  if (!canEditCart()) return;
+  if (!cloudMenuReady) { error.textContent="Connect to the cloud menu before ordering."; return; }
+  cart = currentStudent()?structuredClone(cloudCart):read(studentCartKey(), []);
   const customer = $("customerName").value.trim(),
     phone = $("phoneNumber").value.replace(/[\s-]/g, ""),
     pickup = $("pickupTime").value;
   const selected = selectedCart();
   if (!selected.length) { error.textContent = "Select at least one meal to order."; return; }
-  if (!customer || !/^01[0-9]{8,9}$/.test(phone) || !pickup) {
+  if (!customer || customer.length>80 || !/^01[0-9]{8,9}$/.test(phone) || !pickup) {
     error.textContent =
       "Enter your name, valid Malaysian mobile number and pickup time.";
     return;
@@ -245,13 +256,13 @@ function placeOrder(event, confirmed = false) {
     }
   }
   if (changed) {
-    saveCart();
+    await saveCart();
     displayCart();
     error.textContent =
       "Prices changed. Review your new total and confirm again.";
     return;
   }
-  const snapshot = JSON.stringify([student.id, customer, phone, pickup, selected]);
+  const snapshot = cartFingerprint([student.id, customer, phone, pickup, selected]);
   if (!confirmed || snapshot !== reviewedOrder) {
     reviewedOrder = snapshot;
     $("confirmNames").textContent =
@@ -260,26 +271,17 @@ function placeOrder(event, confirmed = false) {
     if (!$("confirmDialog").open) $("confirmDialog").showModal();
     return;
   }
-  reviewedOrder = null;
-  orders = read(ORDER_KEY, []);
-  const vendorStatuses = Object.fromEntries(
-    selected.map((m) => [m.vendor, "Pending"]),
-  );
-  orders.push({
-    id: "BB-" + Date.now(),
-    studentId: student.id,
-    customer,
-    phone,
-    pickup,
-    items: selected.map(({selected, ...m}) => m),
-    total: calculateTotal(),
-    status: "Pending",
-    vendorStatuses,
-    date: new Date().toLocaleDateString(), createdAt:new Date().toISOString(),
-  });
-  write(ORDER_KEY, orders);
-  cart = cart.filter(m => m.selected === false);
-  saveCart();
+  if (submittingOrder) return;
+  submittingOrder=true;
+  $("submitOrder").disabled=true;
+  let ids;
+  try { ids=await submitCloudOrders(student,customer,phone,pickup,selected); }
+  catch(e){error.textContent=e.message||'Order could not be saved.';return;}
+  finally{submittingOrder=false;$("submitOrder").disabled=false;}
+  reviewedOrder=null;
+  if(currentStudent()?.id!==student.id)return;
+  // Cart removal committed atomically with the cloud orders.
+  syncCartView();
   $("checkout").reset();
   checkoutStudent = null;
   orderTab = "active";
@@ -289,13 +291,13 @@ function placeOrder(event, confirmed = false) {
       b.classList.toggle("active", b.dataset.orderTab === orderTab),
     );
   showPage("ordersPage");
-  $("successOrder").textContent = "Order #" + orders[orders.length - 1].id;
+  $("successOrder").textContent = ids.length === 1 ? "Order #" + ids[0] : ids.length + " vendor orders submitted";
   $("successDialog").showModal();
 }
 let orderTab = "active";
 function displayOrders() {
   const student = currentStudent();
-  orders = read(ORDER_KEY, []);
+  orders = cloudOrders;
   const own = orders.filter((o) => student && o.studentId === student.id);
   const visible = own
     .filter((o) => orderComplete(o) === (orderTab === "history"))
@@ -370,7 +372,7 @@ function displayOrders() {
             }${items
               .map(
                 (m) => `<div class="meal-row">${picture(m)}<div>
-            <h3>${esc(m.name)} × ${m.quantity}
+            <h3>${esc(orderMealName(m))} × ${m.quantity}
             </h3><p>Pickup: ${esc(m.location)}</p>
             <p class="price">${formatPrice(m.price * m.quantity)}</p>
             </div>
@@ -448,9 +450,9 @@ window.addEventListener("storage", (e) => {
   if (e.key?.startsWith("bbNotification")) renderNotifications();
 });
 window.addEventListener("pageshow", () => { refresh(); renderNotifications(true); });
-function budgetInfo(){const u=currentStudent(); const limit=read('budgetBitesLimit:'+u?.id,15);const spent=read(ORDER_KEY,[]).filter(o=>u&&o.studentId===u.id).flatMap(o=>o.items.filter(m=>vendorStatus(o,m.vendor)==='Collected'&&(o.vendorUpdatedAt?.[m.vendor]?day(new Date(o.vendorUpdatedAt[m.vendor])):orderDay(o))===day())).reduce((s,m)=>s+m.price*m.quantity,0);return {limit,spent};}
+function budgetInfo(){const u=currentStudent(); const limit=cloudLimit;const spent=cloudOrders.filter(o=>u&&o.studentId===u.id).flatMap(o=>o.items.filter(m=>vendorStatus(o,m.vendor)==='Collected'&&(o.vendorUpdatedAt?.[m.vendor]?day(new Date(o.vendorUpdatedAt[m.vendor])):orderDay(o))===day())).reduce((s,m)=>s+m.price*m.quantity,0);return {limit,spent};}
 function renderHomeBudget(){const b=budgetInfo();$("homeBudget").innerHTML=currentStudent()?`<strong>Today's food budget</strong><p>${formatPrice(b.spent)} collected · ${formatPrice(b.limit-b.spent)} remaining</p><button onclick="showPage('budgetPage')">Manage budget</button>`:'<p>Log in to track your daily food budget.</p>';}
-function displayBudget(){const b=budgetInfo();$("dailyLimit").value=b.limit;$("spending").textContent=formatPrice(b.spent);$("spendingCount").textContent='Daily limit: '+formatPrice(b.limit);$("remainingBudget").textContent='Remaining: '+formatPrice(b.limit-b.spent);}
+function displayBudget(){const b=budgetInfo();if(document.activeElement!==$("dailyLimit"))$("dailyLimit").value=b.limit;$("saveLimit").disabled=!budgetReady;$("budgetSyncStatus").textContent=budgetReady&&ordersReady?"Cloud budget connected.":"Budget or spending syncing; totals may be incomplete.";$("budgetProgress").value=b.limit?Math.min(100,b.spent/b.limit*100):b.spent?100:0;$("budgetWarningText").textContent=b.spent>b.limit?"You have exceeded your daily budget.":"";$("spending").textContent=formatPrice(b.spent);$("spendingCount").textContent='Daily limit: '+formatPrice(b.limit);$("remainingBudget").textContent='Remaining: '+formatPrice(b.limit-b.spent);}
 function optionFields(m){return (m.groups||[]).map((g,i)=>`<fieldset><legend>${esc(g.name)} (${g.multi?'optional':'choose one'})</legend>${g.options.map((o,j)=>`<label class="option-row"><input type="${g.multi?'checkbox':'radio'}" name="choice${i}" data-group="${esc(g.name)}" value="${esc(o.name)}" ${!o.available?'disabled':''} ${!g.multi&&j===g.options.findIndex(x=>x.available)?'checked':''}> ${esc(o.name)} · ${formatPrice(o.price)} ${g.name==='Flavour add-on'?'(cold ×2; unavailable blended)':''} ${o.available?'':'— Sold out'}</label>`).join('')}</fieldset>`).join('');}
 function selectedChoices(){const result={};document.querySelectorAll('#foodDetails input[data-group]:checked').forEach(e=>(result[e.dataset.group]??=[]).push(e.value));return result;}
 function loadProfile() {
@@ -461,20 +463,15 @@ function loadProfile() {
   $("profilePhone").value = p?.phone || "";
   $("profileEmail").value = p?.email || "";
 }
-$("saveProfile").onclick = () => {
+$("saveProfile").onclick = async () => {
   const p = currentStudent();
   if (!p) return;
   const name = $("profileName").value.trim(),
     phone = $("profilePhone").value.replace(/[\s-]/g, "");
   if (!name || !/^01[0-9]{8,9}$/.test(phone))
     return toast("Enter a name and valid mobile number.");
-  write(
-    STUDENT_KEY,
-    read(STUDENT_KEY, []).map((u) =>
-      u.id === p.id ? { ...u, name, phone } : u,
-    ),
-  );
-  toast("Profile saved.");
+  try { await saveCloudProfile(name,phone); toast("Profile saved."); }
+  catch { toast("Unable to save profile. Try again online."); }
 };
 $("guestCheckout").onclick = () => {
   authReturn = "cartPage";
@@ -482,9 +479,9 @@ $("guestCheckout").onclick = () => {
 };
 $("logoutStudent").onclick = async () => {
   if (!await appDialog({title:"Log out?",message:"Your account and order history will be retained.",action:"Log out"})) return;
-  sessionStorage.removeItem(SESSION_KEY);
-  cart = read(studentCartKey(), []);
-  saveCart();
+  try { await logoutCloudStudent(); } catch { return toast("Unable to log out. Try again."); }
+  cart = currentStudent()?structuredClone(cloudCart):read(studentCartKey(), []);
+  stopCartSync();updateCartCount();
   showPage("homePage");
   toast("Logged out.");
 };
@@ -506,8 +503,8 @@ $("vendorFilter").onchange = () => {
 for(const c of [...new Set(getMeals().map(m=>m.category))])$("categoryFilter").add(new Option(c,c));
 $("categoryFilter").onchange=$("sortMeals").onchange=displayMeals;
 $("orderDate").onchange=$("orderStatus").onchange=displayOrders;
-$("saveLimit").onclick=()=>{const n=Number($("dailyLimit").value);if(Number.isFinite(n)&&n>=0){write('budgetBitesLimit:'+currentStudent().id,n);displayBudget();toast('Budget saved.');}};
-$("vendorCards").innerHTML=vendorsData.map((v,i)=>`<button class="vendor-tile" onclick="selectVendor(${i})"><img src="${esc(v.image)}" alt=""><strong>${esc(v.name)}</strong></button>`).join('');
+$("saveLimit").onclick=async()=>{const u=currentStudent(),n=Number($("dailyLimit").value);if(!u||!budgetReady||!navigator.onLine||!$("dailyLimit").value||!Number.isFinite(n)||n<0||n>10000)return toast('Enter a budget from RM0 to RM10000 while online.');try{await cloud.f.setDoc(cloud.f.doc(cloud.db,'budgets',u.id),{limit:n});toast('Budget saved.');}catch{toast('Budget could not be saved.');}};
+$("vendorCards").innerHTML=vendorsData.map((v,i)=>`<button class="vendor-tile" onclick="selectVendor(${i})"><img loading="lazy" decoding="async" src="${esc(v.image)}" alt=""><strong>${esc(v.name)}</strong></button>`).join('');
 function selectVendor(i) { openVendorMenu(vendorsData[i].name); }
 function openVendorMenu(name) {
   if (!vendorInfo(name)) return;
@@ -520,7 +517,7 @@ function openVendorMenu(name) {
 function renderVendorMenu() {
   const v = vendorInfo(selectedVendorName);
   if (!v) return;
-  $("vendorMenuHeader").innerHTML = `<img class="vendor-banner" src="${esc(v.image)}" alt="${esc(v.name)}"><h1>${esc(v.name)}</h1><p>${esc(v.location)}</p>${directions(v.name)}`;
+  $("vendorMenuHeader").innerHTML = `<img decoding="async" class="vendor-banner" src="${esc(v.image)}" alt="${esc(v.name)}"><h1>${esc(v.name)}</h1><p>${esc(v.location)}</p>${directions(v.name)}`;
   const q = $("vendorMenuSearch").value.trim().toLowerCase();
   const max = $("vendorMenuMax").value;
   const list = getMeals().filter(m => m.vendor === v.name && m.available && Number.isFinite(minimum(m)) && m.name.toLowerCase().includes(q) && (max === "" || minimum(m) <= Number(max)));
@@ -534,26 +531,32 @@ function renderVendorMenu() {
 $("backToVendors").onclick = () => { showPage("homePage"); $("vendorCards").scrollIntoView({block:"center"}); };
 $("vendorMenuSearch").oninput = $("vendorMenuMax").oninput = renderVendorMenu;
 $("vendorMenuSort").onchange = renderVendorMenu;
-// Notifications are retained per student, including each observed status transition.
-function notificationRecords() {
-  const u = currentStudent();
-  if (!u) return [];
-  const key = "bbNotificationEvents:" + u.id;
-  const records = read(key, []);
-  const known = new Set(records.map(n => n.key));
-  for (const o of read(ORDER_KEY, []).filter(o => o.studentId === u.id)) {
-    for (const [vendor, status] of Object.entries(o.vendorStatuses || {})) {
-      if (status === "Pending") continue;
-      const time = o.vendorUpdatedAt?.[vendor] || o.createdAt || o.date;
-      const id = JSON.stringify([o.id, vendor, status, time]);
-      if (known.has(id)) continue;
-      records.push({key:id, order:o.id, vendor, status, time, reason:o.rejectionReasons?.[vendor] || "", meals:o.items.filter(m=>m.vendor===vendor).map(m=>m.name).join(", ")});
-      known.add(id);
-    }
-  }
-  const sorted = records.sort((a,b)=>new Date(b.time)-new Date(a.time));
-  if (JSON.stringify(sorted) !== JSON.stringify(read(key, []))) write(key, sorted);
-  return sorted;
+// Vendor transitions are persisted atomically with the order; read receipts are private.
+let notificationScope='', notificationStop=null, notificationReady=false, notificationReads=new Set(), notificationSeen=new Set(), notificationBusy=false;
+function syncNotificationReads(){
+  const uid=currentStudent()?.id||'';
+  if(uid===notificationScope)return;
+  notificationStop?.(); notificationScope=uid; notificationReady=false; notificationReads=new Set(); notificationSeen=new Set(); notificationBusy=false;
+  if(!uid||!cloud)return;
+  const {db,f}=cloud;
+  notificationStop=f.onSnapshot(f.collection(db,'notificationReads',uid,'events'),{includeMetadataChanges:true},snap=>{
+    if(notificationScope!==uid)return;
+    notificationReads=new Set(snap.docs.map(d=>d.id));notificationReady=!snap.metadata.fromCache&&!snap.metadata.hasPendingWrites;renderNotifications(true);
+  },()=>{if(notificationScope===uid){notificationReady=false;renderNotifications();}});
+}
+function notificationRecords(){
+  const u=currentStudent();if(!u)return [];
+  return cloudOrders.filter(o=>o.studentId===u.id).flatMap(o=>{
+    const history={...o.statusHistory};if(o.status!=='Pending'&&!history[o.status])history[o.status]=o.vendorUpdatedAt[o.vendor];
+    return Object.entries(history).filter(([status,time])=>status!=='Pending'&&time).map(([status,time])=>({key:o.id+'--'+status.replaceAll(' ','_'),order:o.id,vendor:o.vendor,status,time,reason:status==='Rejected'?o.reason:'',meals:o.items.map(orderMealName).join(', ')}));
+  }).sort((a,b)=>new Date(b.time)-new Date(a.time)||a.key.localeCompare(b.key));
+}
+async function markNotifications(records){
+  if(!notificationReady||notificationBusy||!navigator.onLine){toast('Wait for cloud notifications to connect.');return false;}
+  const uid=notificationScope,{db,f}=cloud;notificationBusy=true;renderNotifications();
+  try{for(let i=0;i<records.length;i+=400){const batch=f.writeBatch(db);for(const n of records.slice(i,i+400))batch.set(f.doc(db,'notificationReads',uid,'events',n.key),{readAt:f.serverTimestamp()});await batch.commit();}return true;}
+  catch(e){toast('Could not mark notifications as read. Try again.');return false;}
+  finally{if(notificationScope===uid){notificationBusy=false;renderNotifications();}}
 }
 function notificationMessage(n) {
   const messages = {Accepted:"Order accepted", Rejected:"Order rejected", Preparing:"Your meal is being prepared", "Ready for Pickup":"Your meal is ready for pickup", Collected:"Order collected"};
@@ -561,37 +564,40 @@ function notificationMessage(n) {
 }
 function renderNotifications(announce=false) {
   const u = currentStudent();
+  syncNotificationReads();
   const records = notificationRecords();
-  const readIds = new Set(u ? read("bbNotificationRead:"+u.id, []) : []);
-  const seen = new Set(u ? read("bbNotificationSeen:"+u.id, []) : []);
+  const readIds = notificationReads;
+  const seen = notificationSeen;
   const unread = records.filter(n=>!readIds.has(n.key));
   $("notificationCount").hidden = !unread.length;
   $("notificationCount").textContent = unread.length;
   $("notificationBell").setAttribute("aria-label", `Order notifications, ${unread.length} unread`);
   $("notificationList").innerHTML = records.map((n,i)=>`<article class="card notification-card ${readIds.has(n.key)?"":"notification-unread"}"><strong>${esc(notificationMessage(n))}</strong><p>${esc(n.vendor)} · ${esc(n.meals)}</p>${n.reason?`<p class="danger">Reason: ${esc(n.reason)}</p>`:""}<small>${esc(n.order)} · ${esc(new Date(n.time).toLocaleString())}</small><button type="button" data-notification-index="${i}">View Order</button></article>`).join("") || '<p class="muted">No notifications yet.</p>';
-  $("readNotifications").disabled = !unread.length;
-  const fresh = records.filter(n=>!seen.has(n.key));
-  if (announce && fresh.length) toast(fresh.length===1 ? notificationMessage(fresh[0])+": "+fresh[0].vendor+(fresh[0].reason?" — "+fresh[0].reason:"") : `${fresh.length} new order updates. Check notifications.`);
-  if (u && fresh.length) write("bbNotificationSeen:"+u.id, records.map(n=>n.key));
+  $("readNotifications").disabled = !unread.length || !notificationReady || notificationBusy;
+  $("notificationSyncStatus").textContent = u && notificationReady && ordersReady ? 'Cloud notifications connected.' : 'Notifications syncing or offline.';
+  const fresh = records.filter(n=>!seen.has(n.key)&&!readIds.has(n.key));
+  if (announce && notificationReady && ordersReady && fresh.length) toast(fresh.length===1 ? notificationMessage(fresh[0])+": "+fresh[0].vendor+(fresh[0].reason?" — "+fresh[0].reason:"") : `${fresh.length} new order updates. Check notifications.`);
+  if (u && notificationReady && ordersReady) records.forEach(n=>seen.add(n.key));
 }
 $("notificationBell").onclick = () => {
   if (!currentStudent()) { authReturn="homePage"; showPage("accountPage"); toast("Log in to view notifications."); return; }
   renderNotifications(); $("notificationDialog").showModal();
 };
 $("closeNotifications").onclick = () => $("notificationDialog").close();
-$("readNotifications").onclick = () => { const u=currentStudent(); if (!u) return; write("bbNotificationRead:"+u.id, notificationRecords().map(n=>n.key)); renderNotifications(); };
-$("notificationList").onclick = e => {
+$("readNotifications").onclick = () => markNotifications(notificationRecords().filter(n=>!notificationReads.has(n.key)));
+$("notificationList").onclick = async e => {
   const button=e.target.closest("[data-notification-index]"); if (!button) return;
   const u=currentStudent(), n=notificationRecords()[Number(button.dataset.notificationIndex)]; if (!u||!n) return;
-  const o=read(ORDER_KEY,[]).find(o=>o.id===n.order&&o.studentId===u.id); if (!o) return;
-  write("bbNotificationRead:"+u.id,[...new Set([...read("bbNotificationRead:"+u.id,[]),n.key])]);
+  const o=cloudOrders.find(o=>o.id===n.order&&o.studentId===u.id); if (!o) return;
+  if (!notificationReads.has(n.key) && !await markNotifications([n])) return;
+  if(currentStudent()?.id!==u.id)return;
   $("notificationDialog").close(); orderTab=orderComplete(o)?"history":"active";
   $("orderDate").value=""; $("orderStatus").value="All";
   document.querySelectorAll("[data-order-tab]").forEach(b=>b.classList.toggle("active",b.dataset.orderTab===orderTab));
   showPage("ordersPage");
   [...document.querySelectorAll("[data-order-id]")].find(el=>el.dataset.orderId===o.id)?.scrollIntoView({block:"center"});
 };
-saveCart();
+updateCartCount();
 showPage("homePage");
 
 $("cancelOrder").onclick = () => $("confirmDialog").close();
@@ -600,3 +606,12 @@ $("submitOrder").onclick = () => {
   placeOrder(null, true);
 };
 $("viewOrder").onclick = () => $("successDialog").close();
+
+(async()=>{try{const {db}=await import('./firebase-config.js');const f=await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');startCloudMenu(db,f,()=>{ $("menuSyncStatus").textContent=cloudMenuReady?'Cloud menu connected.':'Menu offline or syncing; prices may be outdated.'; $("vendorMenuSyncStatus").textContent=$("menuSyncStatus").textContent; refresh(); });}catch(e){$("menuSyncStatus").textContent='Cloud menu unavailable; ordering disabled.'; $("vendorMenuSyncStatus").textContent=$("menuSyncStatus").textContent;}})();
+
+function syncStudentOrders(){
+ const u=currentStudent();
+ if(!u){if(orderScope)clearOrders();return;}
+ if(!cloud||orderScope===u.id)return;
+ watchOrders(cloud.db,cloud.f,'studentId',u.id,()=>{ $("orderSyncStatus").textContent=ordersReady?'Cloud orders connected.':'Orders offline or syncing.';refresh();renderNotifications(true); });
+}

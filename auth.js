@@ -1,18 +1,31 @@
-// Local prototype accounts; not production authentication.
-const STUDENT_KEY = 'budgetBitesStudentsV2';
-const SESSION_KEY = 'budgetBitesStudentSession';
+// Firebase student authentication; student profiles are stored in Firestore.
 const REMEMBER_EMAIL_KEY = 'budgetBitesRememberEmail';
-let authReturn = 'homePage', registering = false;
-function currentStudent() {
-  return read(STUDENT_KEY, []).find(u => u.id === sessionStorage.getItem(SESSION_KEY)) || null;
+let authReturn = 'homePage', registering = false, student = null;
+function currentStudent() { return student; }
+function studentCartKey() { return CART_KEY + ':' + (student?.id || 'guest'); }
+let cloud;
+const authReady = (async () => {
+  const {auth, db} = await import('./firebase-config.js');
+  const a = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js');
+  const f = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js');
+  cloud = {auth, db, a, f};
+  await auth.authStateReady();
+  if (auth.currentUser) await loadCloudStudent(auth.currentUser);
+  cart = []; updateCartCount(); if(student) await startCartSync(); else {cart=read(studentCartKey(),[]);updateCartCount();} showPage(page);
+  a.onAuthStateChanged(auth,u=>{if(student && u?.uid!==student.id){student=null;clearOrders();stopCartSync();cart=read(studentCartKey(),[]);updateCartCount();showPage("homePage");}});
+})().catch(() => { document.getElementById('authError').textContent = 'Cloud connection unavailable. Check your internet and Firestore rules.'; });
+async function loadCloudStudent(user) {
+  const {db,f} = cloud;
+  const snap = await f.getDoc(f.doc(db,'users',user.uid));
+  if (!snap.exists() || snap.data().role !== 'student') throw Error('Student profile unavailable. Complete registration or contact support.');
+  student = {...snap.data(), id:user.uid, email:user.email};
 }
-function studentCartKey() { return CART_KEY + ':' + (currentStudent()?.id || 'guest'); }
-async function passwordHash(password, salt) {
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({name:'PBKDF2', salt:encoder.encode(salt), iterations:100000, hash:'SHA-256'}, key, 256);
-  return Array.from(new Uint8Array(bits), b=>b.toString(16).padStart(2,'0')).join('');
+async function saveCloudProfile(name,phone) {
+  const {db,f} = cloud;
+  await f.updateDoc(f.doc(db,'users',student.id),{name,phone});
+  student = {...student,name,phone};
 }
+async function logoutCloudStudent() { await cloud.a.signOut(cloud.auth); student=null; }
 function authMode() {
     const emailInput = document.getElementById('authEmail');
 
@@ -33,35 +46,32 @@ function authMode() {
   document.getElementById('authError').textContent = '';
 }
 document.getElementById('authSwitch').onclick = () => { registering = !registering; authMode(); };
+
 document.getElementById('authForm').onsubmit = async e => {
   e.preventDefault();
-  const error = document.getElementById('authError'), button = document.getElementById('authSubmit');
-  error.textContent = ''; button.disabled = true;
+  const error=document.getElementById('authError'), button=document.getElementById('authSubmit');
+  error.textContent=''; button.disabled=true;
   try {
-    const email = document.getElementById('authEmail').value.trim().toLowerCase();
-    const password = document.getElementById('authPassword').value;
-    const users = read(STUDENT_KEY, []);
-    let user = users.find(u => u.email === email);
+    await authReady; if (!cloud) throw Error('Cloud connection unavailable.');
+    const {auth,db,a,f}=cloud;
+    const email=document.getElementById('authEmail').value.trim().toLowerCase(), password=document.getElementById('authPassword').value;
     if (registering) {
-      const name = document.getElementById('regName').value.trim(), phone = document.getElementById('regPhone').value.replace(/[\s-]/g,'');
-      if (!name || !/^01[0-9]{8,9}$/.test(phone)) throw Error('Enter your name and a valid Malaysian mobile number.');
-      if (user) throw Error('This email is already registered. Please log in.');
-      const salt = crypto.randomUUID();
-      user = {id:crypto.randomUUID(), name, phone, email, salt, hash:await passwordHash(password,salt)};
-      const latest = read(STUDENT_KEY, []);
-      if (latest.some(u=>u.email===email)) throw Error('This email is already registered.');
-      write(STUDENT_KEY,[...latest,user]);
-    } else if (!user || user.hash !== await passwordHash(password,user.salt)) throw Error('Incorrect email or password.');
-    const guest = read(CART_KEY+':guest', []);
-    sessionStorage.setItem(SESSION_KEY,user.id);
-    localStorage.setItem(REMEMBER_EMAIL_KEY, user.email);
-    cart = read(studentCartKey(), []);
-    for (const item of guest) { const existing = cart.find(m=>(m.lineKey||m.id)===(item.lineKey||item.id)); if(existing) existing.quantity=Math.min(20,existing.quantity+item.quantity); else cart.push(item); }
-    write(CART_KEY+':guest', []); saveCart();
-    e.target.reset(); registering=false; authMode();
-    const destination=authReturn; authReturn='homePage'; showPage(destination); toast('Welcome, '+user.name+'!');
-  } catch(err) { error.textContent = err.message || 'Unable to sign in. Use Live Server or HTTPS.'; }
-  finally { button.disabled=false; }
+      const name=document.getElementById('regName').value.trim(), phone=document.getElementById('regPhone').value.replace(/[\s-]/g,'');
+      if (!name || name.length>80 || !/^01[0-9]{8,9}$/.test(phone)) throw Error('Enter your name and a valid Malaysian mobile number.');
+      const credential=await a.createUserWithEmailAndPassword(auth,email,password);
+      try { await f.setDoc(f.doc(db,'users',credential.user.uid),{name,phone,email,role:'student'}); }
+      catch(err) { try { await a.deleteUser(credential.user); } catch {} throw Error('Profile creation failed. Check Firestore rules; if the email remains registered, contact support.'); }
+    } else { await a.signInWithEmailAndPassword(auth,email,password); }
+    await loadCloudStudent(auth.currentUser);
+    localStorage.setItem(REMEMBER_EMAIL_KEY,email);
+    cart=[];updateCartCount();await startCartSync(true);e.target.reset();registering=false;authMode();
+    const destination=authReturn;authReturn='homePage';showPage(destination);toast('Welcome, '+student.name+'!');
+  } catch(err) { if(cloud && !student) await cloud.a.signOut(cloud.auth).catch(()=>{}); error.textContent=err.code==='auth/email-already-in-use'?'Email already registered. Please log in.':err.code?.startsWith('auth/')?'Unable to sign in or register. Check your details and connection.':err.message; }
+  finally {button.disabled=false;}
 };
-
+document.getElementById('resetPassword').onclick=async()=>{
+  const error=document.getElementById('authError'), email=document.getElementById('authEmail').value.trim();
+  if(!email || !document.getElementById('authEmail').checkValidity()){error.textContent='Enter your registered email first.';return;}
+  try {await authReady;await cloud.a.sendPasswordResetEmail(cloud.auth,email);error.textContent='If an account exists, check your email for a reset link.';}catch{error.textContent='Unable to request reset. Check your connection and try again.';}
+};
 authMode();

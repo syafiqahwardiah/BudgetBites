@@ -1,0 +1,713 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAdmin() {
+      return request.auth != null && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true;
+    }
+    match /admins/{uid} { allow get: if owner(uid); }
+    match /adminActivity/{id} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && request.resource.data.keys().hasOnly(['adminUid','applicationUid','action','vendor','reason','createdAt'])
+        && request.resource.data.adminUid == request.auth.uid && request.resource.data.applicationUid is string
+        && request.resource.data.action in ['Approved','Rejected'] && request.resource.data.vendor is string
+        && request.resource.data.reason is string && request.resource.data.createdAt == request.time;
+    }
+    function owner(uid) { return request.auth != null && request.auth.uid == uid; }
+    function valid(d) {
+      return d.keys().hasAll(['name','phone','email','role']) && d.keys().hasOnly(['name','phone','email','role'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 80
+        && d.phone is string && d.phone.matches('01[0-9]{8,9}')
+        && d.email == request.auth.token.email && d.role == 'student';
+    }
+    match /users/{uid} {
+      allow get: if owner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if owner(uid) && valid(request.resource.data);
+      allow update: if owner(uid) && resource.data.role == 'student' && valid(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','phone']);
+    }
+    function vendorApplication(d) {
+      return d.keys().hasAll(['business','manager','phone','email','kind','pickup','map','category','description','status','createdAt'])
+        && d.keys().hasOnly(['business','manager','phone','email','kind','pickup','map','category','description','status','createdAt'])
+        && d.business is string && d.business.size() > 0 && d.business.size() <= 100
+        && d.manager is string && d.manager.size() > 0 && d.manager.size() <= 100
+        && d.phone is string && d.phone.matches('01[0-9]{8,9}')
+        && d.email == request.auth.token.email && d.status == 'Pending Review'
+        && d.kind in ['existing','new'] && d.pickup is string && d.pickup.size() <= 200
+        && d.map is string && d.map.size() <= 500 && d.category is string && d.category.size() <= 100
+        && d.description is string && d.description.size() <= 500 && d.createdAt == request.time;
+    }
+    match /vendorApplications/{uid} {
+      allow get: if owner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if owner(uid) && vendorApplication(request.resource.data);
+      allow update: if isAdmin() && resource.data.status == 'Pending Review'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','assignedVendor','reviewReason','reviewedAt','reviewedBy'])
+        && request.resource.data.reviewedAt == request.time && request.resource.data.reviewedBy == request.auth.uid
+        && request.resource.data.reviewReason is string && request.resource.data.reviewReason.size() <= 500
+        && ((request.resource.data.status == 'Approved' && resource.data.kind == 'existing'
+          && request.resource.data.assignedVendor == resource.data.business && knownVendor(request.resource.data.assignedVendor)
+          && request.resource.data.reviewReason == ''
+          && getAfter(/databases/$(database)/documents/vendorOwners/$(request.resource.data.assignedVendor)).data.uid == uid)
+        || (request.resource.data.status == 'Rejected' && request.resource.data.assignedVendor == '' && request.resource.data.reviewReason.size() > 0));
+    }
+    match /vendorOwners/{vendorName} {
+      allow get: if isAdmin() || (request.auth != null && resource.data.uid == request.auth.uid);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && knownVendor(vendorName) && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid is string
+        && getAfter(/databases/$(database)/documents/vendorApplications/$(request.resource.data.uid)).data.status == 'Approved'
+        && getAfter(/databases/$(database)/documents/vendorApplications/$(request.resource.data.uid)).data.assignedVendor == vendorName;
+    }
+    function approvedVendor(v) {
+      return request.auth != null
+        && get(/databases/$(database)/documents/vendorOwners/$(v)).data.uid == request.auth.uid
+        && get(/databases/$(database)/documents/vendorApplications/$(request.auth.uid)).data.status == 'Approved'
+        && get(/databases/$(database)/documents/vendorApplications/$(request.auth.uid)).data.assignedVendor == v;
+    }
+    function validMenu(d, key) {
+      return d.keys().hasAll(['vendor','mealId','price','available','description','options'])
+        && d.keys().hasOnly(['vendor','mealId','price','available','description','options'])
+        && d.vendor is string && d.mealId is string && d.mealId.matches('[0-9]+')
+        && key == d.vendor + '--' + d.mealId
+        && d.price is number && d.price >= 0 && d.price <= 1000
+        && d.available is bool && d.description is string && d.description.size() <= 1000
+        && d.options is list && d.options.size() <= 100;
+    }
+    match /mealOverrides/{key} {
+      allow read: if true;
+      allow create: if validMenu(request.resource.data,key) && approvedVendor(request.resource.data.vendor);
+      allow update: if validMenu(request.resource.data,key) && approvedVendor(resource.data.vendor)
+        && request.resource.data.vendor == resource.data.vendor && request.resource.data.mealId == resource.data.mealId;
+    }
+    function studentAccount() {
+      return request.auth != null && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'student';
+    }
+    function knownVendor(v) {
+      return v in ['PAP Cafeteria – Lot 1','PAP Cafeteria – Lot 2','Cafe FKOM','Cafe FTKEE','He & She Cafe','Budak Flat Cafe & Co','Cafe FTKPM'];
+    }
+    function validLine(m,v) {
+      return m is map && m.keys().hasAll(['id','vendor','name','image','location','price','quantity','note','choices'])
+        && m.keys().hasOnly(['id','vendor','name','image','location','price','quantity','note','choices'])
+        && m.vendor == v && m.id is string && m.id.matches('[0-9]+')
+        && m.name is string && m.name.size() <= 500 && m.image is string && m.image.matches('images/[a-zA-Z0-9_.-]+')
+        && m.location is string && m.location.size() <= 200 && m.price is number && m.price >= 0 && m.price <= 100000
+        && m.quantity is int && m.quantity >= 1 && m.quantity <= 20 && m.note is string && m.note.size() <= 500 && m.choices is map;
+    }
+    function closeMoney(a,b) { return a >= b - 0.000001 && a <= b + 0.000001; }
+    function selectedOptions(c,g,allowed,required) {
+      let s = c.get(g, []);
+      return s is list && s.hasOnly(allowed) && s.size() == s.toSet().size() && (!required || s.size() == 1);
+    }
+    function optionCost(c,g,n,o,i,baseline,factor) {
+      let opt = o == null ? baseline : o.options[i];
+      return n in c.get(g,[]) ? (opt.available == true && opt.price is number && opt.price >= 0 && opt.price <= 1000 ? opt.price * factor : 1000000) : 0;
+    }
+    function currentOverride(m) {
+      let key = m.vendor + '--' + m.id;
+      let path = /databases/$(database)/documents/mealOverrides/$(key);
+      return exists(path) ? get(path).data : null;
+    }
+    function trustedLine(m) { return catalogLine(m,currentOverride(m)); }
+    function meal100(m,o) { return m.vendor == "PAP Cafeteria – Lot 1"
+        && m.name == "Nasi Berlauk"
+        && m.image == "images/nasi-berlauk.jpg"
+        && m.location == "PAP Cafeteria, Lot 1"
+        && m.choices.keys().hasOnly(["Lauk"])
+        && (o == null ? true : (o.available == true && o.options.size() == 15 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Lauk",["Ayam Goreng Berempah","Ayam Masak Kicap","Ayam Masak Merah","Ikan Kembung Goreng","Ikan Patin Tempoyak","Daging Masak Hitam","Telur Dadar","Telur Masak Sambal","Kangkung Belacan","Kobis Goreng","Sayur Campur","Tauhu Goreng","Tempe Goreng","Sambal Belacan","Kuah Kari"],false)
+        && closeMoney(m.price,(o == null ? 1.5 : o.price) + optionCost(m.choices,"Lauk","Ayam Goreng Berempah",o,0,{'price':4,'available':true},1) + optionCost(m.choices,"Lauk","Ayam Masak Kicap",o,1,{'price':4,'available':true},1) + optionCost(m.choices,"Lauk","Ayam Masak Merah",o,2,{'price':4,'available':true},1) + optionCost(m.choices,"Lauk","Ikan Kembung Goreng",o,3,{'price':3.5,'available':true},1) + optionCost(m.choices,"Lauk","Ikan Patin Tempoyak",o,4,{'price':6,'available':true},1) + optionCost(m.choices,"Lauk","Daging Masak Hitam",o,5,{'price':5,'available':true},1) + optionCost(m.choices,"Lauk","Telur Dadar",o,6,{'price':1.5,'available':true},1) + optionCost(m.choices,"Lauk","Telur Masak Sambal",o,7,{'price':1.5,'available':true},1) + optionCost(m.choices,"Lauk","Kangkung Belacan",o,8,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Kobis Goreng",o,9,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Sayur Campur",o,10,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Tauhu Goreng",o,11,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Tempe Goreng",o,12,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Sambal Belacan",o,13,{'price':0.5,'available':true},1) + optionCost(m.choices,"Lauk","Kuah Kari",o,14,{'price':0,'available':true},1)); }
+    function meal101(m,o) { return m.vendor == "PAP Cafeteria – Lot 1"
+        && m.name == "Nasi Bujang"
+        && m.image == "images/nasi-bujang.jpg"
+        && m.location == "PAP Cafeteria, Lot 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 3.5 : o.price)); }
+    function meal102(m,o) { return m.vendor == "PAP Cafeteria – Lot 1"
+        && m.name == "Nasi Ayam"
+        && m.image == "images/nasi-ayam.jpg"
+        && m.location == "PAP Cafeteria, Lot 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 7.5 : o.price)); }
+    function meal103(m,o) { return m.vendor == "PAP Cafeteria – Lot 1"
+        && m.name == "Nasi Lemak"
+        && m.image == "images/nasi-lemak.jpg"
+        && m.location == "PAP Cafeteria, Lot 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 4 : o.price)); }
+    function meal104(m,o) { return m.vendor == "PAP Cafeteria – Lot 1"
+        && m.name == "Nasi Kukus"
+        && m.image == "images/nasi-kukus.jpg"
+        && m.location == "PAP Cafeteria, Lot 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 7 : o.price)); }
+    function meal105(m,o) { return m.vendor == "PAP Cafeteria – Lot 1"
+        && m.name == "Maggi Goreng"
+        && m.image == "images/maggi-goreng.jpg"
+        && m.location == "PAP Cafeteria, Lot 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 5 : o.price)); }
+    function meal106(m,o) { return m.vendor == "PAP Cafeteria – Lot 1"
+        && m.name == "Nasi Goreng"
+        && m.image == "images/nasi-goreng.jpg"
+        && m.location == "PAP Cafeteria, Lot 1"
+        && m.choices.keys().hasOnly(["Variation","Add-ons"])
+        && (o == null ? true : (o.available == true && o.options.size() == 20 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Variation",["Biasa","Kampung","Cina","Pattaya","Ayam","Ayam Kunyit","Paprik","Tomyam","USA","Seafood","Cili Padi","Ikan Masin"],true)
+        && selectedOptions(m.choices,"Add-ons",["Telur Mata","Telur Dadar","Extra Ayam","Extra Daging","Extra Seafood","Extra Sayur","Extra Portion","Extra Pedas"],false)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Variation","Biasa",o,0,{'price':5,'available':true},1) + optionCost(m.choices,"Variation","Kampung",o,1,{'price':6,'available':true},1) + optionCost(m.choices,"Variation","Cina",o,2,{'price':5.5,'available':true},1) + optionCost(m.choices,"Variation","Pattaya",o,3,{'price':7,'available':true},1) + optionCost(m.choices,"Variation","Ayam",o,4,{'price':7,'available':true},1) + optionCost(m.choices,"Variation","Ayam Kunyit",o,5,{'price':7.5,'available':true},1) + optionCost(m.choices,"Variation","Paprik",o,6,{'price':7.5,'available':true},1) + optionCost(m.choices,"Variation","Tomyam",o,7,{'price':6.5,'available':true},1) + optionCost(m.choices,"Variation","USA",o,8,{'price':8,'available':true},1) + optionCost(m.choices,"Variation","Seafood",o,9,{'price':8,'available':true},1) + optionCost(m.choices,"Variation","Cili Padi",o,10,{'price':6,'available':true},1) + optionCost(m.choices,"Variation","Ikan Masin",o,11,{'price':6,'available':true},1) + optionCost(m.choices,"Add-ons","Telur Mata",o,12,{'price':1.5,'available':true},1) + optionCost(m.choices,"Add-ons","Telur Dadar",o,13,{'price':1.5,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Ayam",o,14,{'price':3,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Daging",o,15,{'price':4,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Seafood",o,16,{'price':4,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Sayur",o,17,{'price':1,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Portion",o,18,{'price':2,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Pedas",o,19,{'price':0,'available':true},1)); }
+    function meal107(m,o) { return m.vendor == "PAP Cafeteria – Lot 1"
+        && m.name == "Mee Goreng"
+        && m.image == "images/mee-goreng.jpg"
+        && m.location == "PAP Cafeteria, Lot 1"
+        && m.choices.keys().hasOnly(["Variation","Add-ons"])
+        && (o == null ? true : (o.available == true && o.options.size() == 16 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Variation",["Biasa","Kampung","Ayam","Daging","Seafood","Tomyam","Mamak","Cili Padi"],true)
+        && selectedOptions(m.choices,"Add-ons",["Telur Mata","Telur Dadar","Extra Ayam","Extra Daging","Extra Seafood","Extra Sayur","Extra Portion","Extra Pedas"],false)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Variation","Biasa",o,0,{'price':5,'available':true},1) + optionCost(m.choices,"Variation","Kampung",o,1,{'price':6,'available':true},1) + optionCost(m.choices,"Variation","Ayam",o,2,{'price':6.5,'available':true},1) + optionCost(m.choices,"Variation","Daging",o,3,{'price':7.5,'available':true},1) + optionCost(m.choices,"Variation","Seafood",o,4,{'price':8,'available':true},1) + optionCost(m.choices,"Variation","Tomyam",o,5,{'price':6.5,'available':true},1) + optionCost(m.choices,"Variation","Mamak",o,6,{'price':6,'available':true},1) + optionCost(m.choices,"Variation","Cili Padi",o,7,{'price':6,'available':true},1) + optionCost(m.choices,"Add-ons","Telur Mata",o,8,{'price':1.5,'available':true},1) + optionCost(m.choices,"Add-ons","Telur Dadar",o,9,{'price':1.5,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Ayam",o,10,{'price':3,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Daging",o,11,{'price':4,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Seafood",o,12,{'price':4,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Sayur",o,13,{'price':1,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Portion",o,14,{'price':2,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Pedas",o,15,{'price':0,'available':true},1)); }
+    function meal108(m,o) { return m.vendor == "PAP Cafeteria – Lot 1"
+        && m.name == "Roti Canai"
+        && m.image == "images/roti-canai.jpg"
+        && m.location == "PAP Cafeteria, Lot 1"
+        && m.choices.keys().hasOnly(["Variation"])
+        && (o == null ? true : (o.available == true && o.options.size() == 2 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Variation",["Kosong","Telur"],true)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Variation","Kosong",o,0,{'price':2,'available':true},1) + optionCost(m.choices,"Variation","Telur",o,1,{'price':3.5,'available':true},1)); }
+    function meal109(m,o) { return m.vendor == "PAP Cafeteria – Lot 2"
+        && m.name == "Nasi Berlauk"
+        && m.image == "images/nasi-berlauk.jpg"
+        && m.location == "PAP Cafeteria, Lot 2"
+        && m.choices.keys().hasOnly(["Lauk"])
+        && (o == null ? true : (o.available == true && o.options.size() == 15 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Lauk",["Ayam Goreng Berempah","Ayam Masak Kicap","Ayam Masak Merah","Ikan Kembung Goreng","Ikan Patin Tempoyak","Daging Masak Hitam","Telur Dadar","Telur Masak Sambal","Kangkung Belacan","Kobis Goreng","Sayur Campur","Tauhu Goreng","Tempe Goreng","Sambal Belacan","Kuah Kari"],false)
+        && closeMoney(m.price,(o == null ? 1.5 : o.price) + optionCost(m.choices,"Lauk","Ayam Goreng Berempah",o,0,{'price':4,'available':true},1) + optionCost(m.choices,"Lauk","Ayam Masak Kicap",o,1,{'price':4,'available':true},1) + optionCost(m.choices,"Lauk","Ayam Masak Merah",o,2,{'price':4,'available':true},1) + optionCost(m.choices,"Lauk","Ikan Kembung Goreng",o,3,{'price':3.5,'available':true},1) + optionCost(m.choices,"Lauk","Ikan Patin Tempoyak",o,4,{'price':6,'available':true},1) + optionCost(m.choices,"Lauk","Daging Masak Hitam",o,5,{'price':5,'available':true},1) + optionCost(m.choices,"Lauk","Telur Dadar",o,6,{'price':1.5,'available':true},1) + optionCost(m.choices,"Lauk","Telur Masak Sambal",o,7,{'price':1.5,'available':true},1) + optionCost(m.choices,"Lauk","Kangkung Belacan",o,8,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Kobis Goreng",o,9,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Sayur Campur",o,10,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Tauhu Goreng",o,11,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Tempe Goreng",o,12,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Sambal Belacan",o,13,{'price':0.5,'available':true},1) + optionCost(m.choices,"Lauk","Kuah Kari",o,14,{'price':0,'available':true},1)); }
+    function meal110(m,o) { return m.vendor == "PAP Cafeteria – Lot 2"
+        && m.name == "Nasi Bujang"
+        && m.image == "images/nasi-bujang.jpg"
+        && m.location == "PAP Cafeteria, Lot 2"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 3.5 : o.price)); }
+    function meal111(m,o) { return m.vendor == "PAP Cafeteria – Lot 2"
+        && m.name == "Nasi Ayam"
+        && m.image == "images/nasi-ayam.jpg"
+        && m.location == "PAP Cafeteria, Lot 2"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 7.5 : o.price)); }
+    function meal112(m,o) { return m.vendor == "PAP Cafeteria – Lot 2"
+        && m.name == "Nasi Lemak"
+        && m.image == "images/nasi-lemak.jpg"
+        && m.location == "PAP Cafeteria, Lot 2"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 4 : o.price)); }
+    function meal113(m,o) { return m.vendor == "PAP Cafeteria – Lot 2"
+        && m.name == "Nasi Kukus"
+        && m.image == "images/nasi-kukus.jpg"
+        && m.location == "PAP Cafeteria, Lot 2"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 7 : o.price)); }
+    function meal114(m,o) { return m.vendor == "PAP Cafeteria – Lot 2"
+        && m.name == "Maggi Goreng"
+        && m.image == "images/maggi-goreng.jpg"
+        && m.location == "PAP Cafeteria, Lot 2"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 5 : o.price)); }
+    function meal115(m,o) { return m.vendor == "PAP Cafeteria – Lot 2"
+        && m.name == "Nasi Goreng"
+        && m.image == "images/nasi-goreng.jpg"
+        && m.location == "PAP Cafeteria, Lot 2"
+        && m.choices.keys().hasOnly(["Variation","Add-ons"])
+        && (o == null ? true : (o.available == true && o.options.size() == 20 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Variation",["Biasa","Kampung","Cina","Pattaya","Ayam","Ayam Kunyit","Paprik","Tomyam","USA","Seafood","Cili Padi","Ikan Masin"],true)
+        && selectedOptions(m.choices,"Add-ons",["Telur Mata","Telur Dadar","Extra Ayam","Extra Daging","Extra Seafood","Extra Sayur","Extra Portion","Extra Pedas"],false)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Variation","Biasa",o,0,{'price':5,'available':true},1) + optionCost(m.choices,"Variation","Kampung",o,1,{'price':6,'available':true},1) + optionCost(m.choices,"Variation","Cina",o,2,{'price':5.5,'available':true},1) + optionCost(m.choices,"Variation","Pattaya",o,3,{'price':7,'available':true},1) + optionCost(m.choices,"Variation","Ayam",o,4,{'price':7,'available':true},1) + optionCost(m.choices,"Variation","Ayam Kunyit",o,5,{'price':7.5,'available':true},1) + optionCost(m.choices,"Variation","Paprik",o,6,{'price':7.5,'available':true},1) + optionCost(m.choices,"Variation","Tomyam",o,7,{'price':6.5,'available':true},1) + optionCost(m.choices,"Variation","USA",o,8,{'price':8,'available':true},1) + optionCost(m.choices,"Variation","Seafood",o,9,{'price':8,'available':true},1) + optionCost(m.choices,"Variation","Cili Padi",o,10,{'price':6,'available':true},1) + optionCost(m.choices,"Variation","Ikan Masin",o,11,{'price':6,'available':true},1) + optionCost(m.choices,"Add-ons","Telur Mata",o,12,{'price':1.5,'available':true},1) + optionCost(m.choices,"Add-ons","Telur Dadar",o,13,{'price':1.5,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Ayam",o,14,{'price':3,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Daging",o,15,{'price':4,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Seafood",o,16,{'price':4,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Sayur",o,17,{'price':1,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Portion",o,18,{'price':2,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Pedas",o,19,{'price':0,'available':true},1)); }
+    function meal116(m,o) { return m.vendor == "PAP Cafeteria – Lot 2"
+        && m.name == "Mee Goreng"
+        && m.image == "images/mee-goreng.jpg"
+        && m.location == "PAP Cafeteria, Lot 2"
+        && m.choices.keys().hasOnly(["Variation","Add-ons"])
+        && (o == null ? true : (o.available == true && o.options.size() == 16 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Variation",["Biasa","Kampung","Ayam","Daging","Seafood","Tomyam","Mamak","Cili Padi"],true)
+        && selectedOptions(m.choices,"Add-ons",["Telur Mata","Telur Dadar","Extra Ayam","Extra Daging","Extra Seafood","Extra Sayur","Extra Portion","Extra Pedas"],false)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Variation","Biasa",o,0,{'price':5,'available':true},1) + optionCost(m.choices,"Variation","Kampung",o,1,{'price':6,'available':true},1) + optionCost(m.choices,"Variation","Ayam",o,2,{'price':6.5,'available':true},1) + optionCost(m.choices,"Variation","Daging",o,3,{'price':7.5,'available':true},1) + optionCost(m.choices,"Variation","Seafood",o,4,{'price':8,'available':true},1) + optionCost(m.choices,"Variation","Tomyam",o,5,{'price':6.5,'available':true},1) + optionCost(m.choices,"Variation","Mamak",o,6,{'price':6,'available':true},1) + optionCost(m.choices,"Variation","Cili Padi",o,7,{'price':6,'available':true},1) + optionCost(m.choices,"Add-ons","Telur Mata",o,8,{'price':1.5,'available':true},1) + optionCost(m.choices,"Add-ons","Telur Dadar",o,9,{'price':1.5,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Ayam",o,10,{'price':3,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Daging",o,11,{'price':4,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Seafood",o,12,{'price':4,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Sayur",o,13,{'price':1,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Portion",o,14,{'price':2,'available':true},1) + optionCost(m.choices,"Add-ons","Extra Pedas",o,15,{'price':0,'available':true},1)); }
+    function meal117(m,o) { return m.vendor == "PAP Cafeteria – Lot 2"
+        && m.name == "Roti Canai"
+        && m.image == "images/roti-canai.jpg"
+        && m.location == "PAP Cafeteria, Lot 2"
+        && m.choices.keys().hasOnly(["Variation"])
+        && (o == null ? true : (o.available == true && o.options.size() == 2 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Variation",["Kosong","Telur"],true)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Variation","Kosong",o,0,{'price':2,'available':true},1) + optionCost(m.choices,"Variation","Telur",o,1,{'price':3.5,'available':true},1)); }
+    function meal118(m,o) { return m.vendor == "Cafe FKOM"
+        && m.name == "Nasi Berlauk"
+        && m.image == "images/nasi-berlauk.jpg"
+        && m.location == "Fakulti Komputeran"
+        && m.choices.keys().hasOnly(["Lauk"])
+        && (o == null ? true : (o.available == true && o.options.size() == 15 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Lauk",["Ayam Goreng Berempah","Ayam Masak Kicap","Ayam Masak Merah","Ikan Kembung Goreng","Ikan Patin Tempoyak","Daging Masak Hitam","Telur Dadar","Telur Masak Sambal","Kangkung Belacan","Kobis Goreng","Sayur Campur","Tauhu Goreng","Tempe Goreng","Sambal Belacan","Kuah Kari"],false)
+        && closeMoney(m.price,(o == null ? 1.5 : o.price) + optionCost(m.choices,"Lauk","Ayam Goreng Berempah",o,0,{'price':4,'available':true},1) + optionCost(m.choices,"Lauk","Ayam Masak Kicap",o,1,{'price':4,'available':true},1) + optionCost(m.choices,"Lauk","Ayam Masak Merah",o,2,{'price':4,'available':true},1) + optionCost(m.choices,"Lauk","Ikan Kembung Goreng",o,3,{'price':3.5,'available':true},1) + optionCost(m.choices,"Lauk","Ikan Patin Tempoyak",o,4,{'price':6,'available':true},1) + optionCost(m.choices,"Lauk","Daging Masak Hitam",o,5,{'price':5,'available':true},1) + optionCost(m.choices,"Lauk","Telur Dadar",o,6,{'price':1.5,'available':true},1) + optionCost(m.choices,"Lauk","Telur Masak Sambal",o,7,{'price':1.5,'available':true},1) + optionCost(m.choices,"Lauk","Kangkung Belacan",o,8,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Kobis Goreng",o,9,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Sayur Campur",o,10,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Tauhu Goreng",o,11,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Tempe Goreng",o,12,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Sambal Belacan",o,13,{'price':0.5,'available':true},1) + optionCost(m.choices,"Lauk","Kuah Kari",o,14,{'price':0,'available':true},1)); }
+    function meal119(m,o) { return m.vendor == "Cafe FKOM"
+        && m.name == "Bihun Goreng"
+        && m.image == "images/bihun-goreng.jpg"
+        && m.location == "Fakulti Komputeran"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 4 : o.price)); }
+    function meal120(m,o) { return m.vendor == "Cafe FKOM"
+        && m.name == "Nasi Goreng"
+        && m.image == "images/nasi-goreng.jpg"
+        && m.location == "Fakulti Komputeran"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 5 : o.price)); }
+    function meal121(m,o) { return m.vendor == "Cafe FTKEE"
+        && m.name == "Nasi Berlauk"
+        && m.image == "images/nasi-berlauk.jpg"
+        && m.location == "Fakulti Teknologi Kejuruteraan Elektrik dan Elektronik"
+        && m.choices.keys().hasOnly(["Lauk"])
+        && (o == null ? true : (o.available == true && o.options.size() == 15 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Lauk",["Ayam Goreng Berempah","Ayam Masak Kicap","Ayam Masak Merah","Ikan Kembung Goreng","Ikan Patin Tempoyak","Daging Masak Hitam","Telur Dadar","Telur Masak Sambal","Kangkung Belacan","Kobis Goreng","Sayur Campur","Tauhu Goreng","Tempe Goreng","Sambal Belacan","Kuah Kari"],false)
+        && closeMoney(m.price,(o == null ? 1.5 : o.price) + optionCost(m.choices,"Lauk","Ayam Goreng Berempah",o,0,{'price':4,'available':true},1) + optionCost(m.choices,"Lauk","Ayam Masak Kicap",o,1,{'price':4,'available':true},1) + optionCost(m.choices,"Lauk","Ayam Masak Merah",o,2,{'price':4,'available':true},1) + optionCost(m.choices,"Lauk","Ikan Kembung Goreng",o,3,{'price':3.5,'available':true},1) + optionCost(m.choices,"Lauk","Ikan Patin Tempoyak",o,4,{'price':6,'available':true},1) + optionCost(m.choices,"Lauk","Daging Masak Hitam",o,5,{'price':5,'available':true},1) + optionCost(m.choices,"Lauk","Telur Dadar",o,6,{'price':1.5,'available':true},1) + optionCost(m.choices,"Lauk","Telur Masak Sambal",o,7,{'price':1.5,'available':true},1) + optionCost(m.choices,"Lauk","Kangkung Belacan",o,8,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Kobis Goreng",o,9,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Sayur Campur",o,10,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Tauhu Goreng",o,11,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Tempe Goreng",o,12,{'price':1,'available':true},1) + optionCost(m.choices,"Lauk","Sambal Belacan",o,13,{'price':0.5,'available':true},1) + optionCost(m.choices,"Lauk","Kuah Kari",o,14,{'price':0,'available':true},1)); }
+    function meal122(m,o) { return m.vendor == "Cafe FTKEE"
+        && m.name == "Nasi Ayam"
+        && m.image == "images/nasi-ayam.jpg"
+        && m.location == "Fakulti Teknologi Kejuruteraan Elektrik dan Elektronik"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 7.5 : o.price)); }
+    function meal123(m,o) { return m.vendor == "Cafe FTKPM"
+        && m.name == "Shawarma"
+        && m.image == "images/shawarma.jpg"
+        && m.location == "Fakulti Teknologi Kejuruteraan Pembuatan"
+        && m.choices.keys().hasOnly(["Filling"])
+        && (o == null ? true : (o.available == true && o.options.size() == 2 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Filling",["Chicken","Beef"],true)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Filling","Chicken",o,0,{'price':6,'available':true},1) + optionCost(m.choices,"Filling","Beef",o,1,{'price':8,'available':true},1)); }
+    function meal124(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Espresso"
+        && m.image == "images/espresso.webp"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Preparation","Flavour add-on"])
+        && (o == null ? true : (o.available == true && o.options.size() == 7 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot"],true)
+        && selectedOptions(m.choices,"Flavour add-on",["Caramel","Hazelnut","French Vanilla","Butterscotch","Popcorn","Mint"],false)
+        && (m.choices.get("Preparation",[]) != ["Blend"] || m.choices.get("Flavour add-on",[]).size() == 0)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':5.5,'available':true},1) + optionCost(m.choices,"Flavour add-on","Caramel",o,1,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Hazelnut",o,2,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","French Vanilla",o,3,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Butterscotch",o,4,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Popcorn",o,5,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Mint",o,6,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1))); }
+    function meal125(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Americano"
+        && m.image == "images/americano.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Preparation","Flavour add-on"])
+        && (o == null ? true : (o.available == true && o.options.size() == 8 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot","Cold"],true)
+        && selectedOptions(m.choices,"Flavour add-on",["Caramel","Hazelnut","French Vanilla","Butterscotch","Popcorn","Mint"],false)
+        && (m.choices.get("Preparation",[]) != ["Blend"] || m.choices.get("Flavour add-on",[]).size() == 0)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':5.5,'available':true},1) + optionCost(m.choices,"Preparation","Cold",o,1,{'price':6.5,'available':true},1) + optionCost(m.choices,"Flavour add-on","Caramel",o,2,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Hazelnut",o,3,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","French Vanilla",o,4,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Butterscotch",o,5,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Popcorn",o,6,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Mint",o,7,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1))); }
+    function meal126(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Caffe Latte"
+        && m.image == "images/caffe-latte.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Preparation","Flavour add-on"])
+        && (o == null ? true : (o.available == true && o.options.size() == 9 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot","Cold","Blend"],true)
+        && selectedOptions(m.choices,"Flavour add-on",["Caramel","Hazelnut","French Vanilla","Butterscotch","Popcorn","Mint"],false)
+        && (m.choices.get("Preparation",[]) != ["Blend"] || m.choices.get("Flavour add-on",[]).size() == 0)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':7.5,'available':true},1) + optionCost(m.choices,"Preparation","Cold",o,1,{'price':8.5,'available':true},1) + optionCost(m.choices,"Preparation","Blend",o,2,{'price':9,'available':true},1) + optionCost(m.choices,"Flavour add-on","Caramel",o,3,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Hazelnut",o,4,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","French Vanilla",o,5,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Butterscotch",o,6,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Popcorn",o,7,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Mint",o,8,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1))); }
+    function meal127(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Cappuccino"
+        && m.image == "images/cappuccino.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Preparation","Flavour add-on"])
+        && (o == null ? true : (o.available == true && o.options.size() == 9 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot","Cold","Blend"],true)
+        && selectedOptions(m.choices,"Flavour add-on",["Caramel","Hazelnut","French Vanilla","Butterscotch","Popcorn","Mint"],false)
+        && (m.choices.get("Preparation",[]) != ["Blend"] || m.choices.get("Flavour add-on",[]).size() == 0)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':7.5,'available':true},1) + optionCost(m.choices,"Preparation","Cold",o,1,{'price':8.5,'available':true},1) + optionCost(m.choices,"Preparation","Blend",o,2,{'price':9,'available':true},1) + optionCost(m.choices,"Flavour add-on","Caramel",o,3,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Hazelnut",o,4,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","French Vanilla",o,5,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Butterscotch",o,6,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Popcorn",o,7,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Mint",o,8,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1))); }
+    function meal128(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Mocha"
+        && m.image == "images/mocha.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Preparation","Flavour add-on"])
+        && (o == null ? true : (o.available == true && o.options.size() == 9 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot","Cold","Blend"],true)
+        && selectedOptions(m.choices,"Flavour add-on",["Caramel","Hazelnut","French Vanilla","Butterscotch","Popcorn","Mint"],false)
+        && (m.choices.get("Preparation",[]) != ["Blend"] || m.choices.get("Flavour add-on",[]).size() == 0)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':8.5,'available':true},1) + optionCost(m.choices,"Preparation","Cold",o,1,{'price':9.5,'available':true},1) + optionCost(m.choices,"Preparation","Blend",o,2,{'price':10,'available':true},1) + optionCost(m.choices,"Flavour add-on","Caramel",o,3,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Hazelnut",o,4,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","French Vanilla",o,5,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Butterscotch",o,6,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Popcorn",o,7,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Mint",o,8,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1))); }
+    function meal129(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "White Mocha"
+        && m.image == "images/white-mocha.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Preparation","Flavour add-on"])
+        && (o == null ? true : (o.available == true && o.options.size() == 9 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot","Cold","Blend"],true)
+        && selectedOptions(m.choices,"Flavour add-on",["Caramel","Hazelnut","French Vanilla","Butterscotch","Popcorn","Mint"],false)
+        && (m.choices.get("Preparation",[]) != ["Blend"] || m.choices.get("Flavour add-on",[]).size() == 0)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':8.5,'available':true},1) + optionCost(m.choices,"Preparation","Cold",o,1,{'price':9.5,'available':true},1) + optionCost(m.choices,"Preparation","Blend",o,2,{'price':10,'available':true},1) + optionCost(m.choices,"Flavour add-on","Caramel",o,3,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Hazelnut",o,4,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","French Vanilla",o,5,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Butterscotch",o,6,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Popcorn",o,7,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Mint",o,8,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1))); }
+    function meal130(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Caramel Macchiato"
+        && m.image == "images/caramel-macchiato.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Preparation","Flavour add-on"])
+        && (o == null ? true : (o.available == true && o.options.size() == 8 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot","Cold"],true)
+        && selectedOptions(m.choices,"Flavour add-on",["Caramel","Hazelnut","French Vanilla","Butterscotch","Popcorn","Mint"],false)
+        && (m.choices.get("Preparation",[]) != ["Blend"] || m.choices.get("Flavour add-on",[]).size() == 0)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':9,'available':true},1) + optionCost(m.choices,"Preparation","Cold",o,1,{'price':10,'available':true},1) + optionCost(m.choices,"Flavour add-on","Caramel",o,2,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Hazelnut",o,3,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","French Vanilla",o,4,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Butterscotch",o,5,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Popcorn",o,6,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Mint",o,7,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1))); }
+    function meal131(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Belgian Chocolate"
+        && m.image == "images/belgian-chocolate.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Preparation","Flavour add-on"])
+        && (o == null ? true : (o.available == true && o.options.size() == 9 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot","Cold","Blend"],true)
+        && selectedOptions(m.choices,"Flavour add-on",["Caramel","Hazelnut","French Vanilla","Butterscotch","Popcorn","Mint"],false)
+        && (m.choices.get("Preparation",[]) != ["Blend"] || m.choices.get("Flavour add-on",[]).size() == 0)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':7,'available':true},1) + optionCost(m.choices,"Preparation","Cold",o,1,{'price':8,'available':true},1) + optionCost(m.choices,"Preparation","Blend",o,2,{'price':8.5,'available':true},1) + optionCost(m.choices,"Flavour add-on","Caramel",o,3,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Hazelnut",o,4,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","French Vanilla",o,5,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Butterscotch",o,6,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Popcorn",o,7,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Mint",o,8,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1))); }
+    function meal132(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Vanilla"
+        && m.image == "images/vanilla.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Preparation","Flavour add-on"])
+        && (o == null ? true : (o.available == true && o.options.size() == 9 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot","Cold","Blend"],true)
+        && selectedOptions(m.choices,"Flavour add-on",["Caramel","Hazelnut","French Vanilla","Butterscotch","Popcorn","Mint"],false)
+        && (m.choices.get("Preparation",[]) != ["Blend"] || m.choices.get("Flavour add-on",[]).size() == 0)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':7,'available':true},1) + optionCost(m.choices,"Preparation","Cold",o,1,{'price':8,'available':true},1) + optionCost(m.choices,"Preparation","Blend",o,2,{'price':8.5,'available':true},1) + optionCost(m.choices,"Flavour add-on","Caramel",o,3,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Hazelnut",o,4,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","French Vanilla",o,5,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Butterscotch",o,6,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Popcorn",o,7,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Mint",o,8,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1))); }
+    function meal133(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Matcha Green Tea"
+        && m.image == "images/matcha-green-tea.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Preparation","Flavour add-on"])
+        && (o == null ? true : (o.available == true && o.options.size() == 9 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot","Cold","Blend"],true)
+        && selectedOptions(m.choices,"Flavour add-on",["Caramel","Hazelnut","French Vanilla","Butterscotch","Popcorn","Mint"],false)
+        && (m.choices.get("Preparation",[]) != ["Blend"] || m.choices.get("Flavour add-on",[]).size() == 0)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':7,'available':true},1) + optionCost(m.choices,"Preparation","Cold",o,1,{'price':8,'available':true},1) + optionCost(m.choices,"Preparation","Blend",o,2,{'price':8.5,'available':true},1) + optionCost(m.choices,"Flavour add-on","Caramel",o,3,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Hazelnut",o,4,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","French Vanilla",o,5,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Butterscotch",o,6,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Popcorn",o,7,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Mint",o,8,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1))); }
+    function meal134(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Purple Sweet Potato"
+        && m.image == "images/purple-sweet-potato.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Preparation","Flavour add-on"])
+        && (o == null ? true : (o.available == true && o.options.size() == 9 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot","Cold","Blend"],true)
+        && selectedOptions(m.choices,"Flavour add-on",["Caramel","Hazelnut","French Vanilla","Butterscotch","Popcorn","Mint"],false)
+        && (m.choices.get("Preparation",[]) != ["Blend"] || m.choices.get("Flavour add-on",[]).size() == 0)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':7,'available':true},1) + optionCost(m.choices,"Preparation","Cold",o,1,{'price':8,'available':true},1) + optionCost(m.choices,"Preparation","Blend",o,2,{'price':8.5,'available':true},1) + optionCost(m.choices,"Flavour add-on","Caramel",o,3,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Hazelnut",o,4,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","French Vanilla",o,5,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Butterscotch",o,6,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Popcorn",o,7,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Mint",o,8,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1))); }
+    function meal135(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Lemon Tea"
+        && m.image == "images/lemon-tea.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Preparation","Flavour add-on"])
+        && (o == null ? true : (o.available == true && o.options.size() == 8 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot","Cold"],true)
+        && selectedOptions(m.choices,"Flavour add-on",["Caramel","Hazelnut","French Vanilla","Butterscotch","Popcorn","Mint"],false)
+        && (m.choices.get("Preparation",[]) != ["Blend"] || m.choices.get("Flavour add-on",[]).size() == 0)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':6,'available':true},1) + optionCost(m.choices,"Preparation","Cold",o,1,{'price':6.5,'available':true},1) + optionCost(m.choices,"Flavour add-on","Caramel",o,2,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Hazelnut",o,3,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","French Vanilla",o,4,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Butterscotch",o,5,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Popcorn",o,6,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1)) + optionCost(m.choices,"Flavour add-on","Mint",o,7,{'price':1,'available':true},(m.choices.get("Preparation",[]) == ["Cold"] ? 2 : 1))); }
+    function meal136(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Tea"
+        && m.image == "images/tea.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Preparation","Tea type"])
+        && (o == null ? true : (o.available == true && o.options.size() == 6 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot","Cold"],true)
+        && selectedOptions(m.choices,"Tea type",["Darjeeling Grey","Earl Grey","Rooibos","English Breakfast"],true)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':4,'available':true},1) + optionCost(m.choices,"Preparation","Cold",o,1,{'price':4.5,'available':true},1) + optionCost(m.choices,"Tea type","Darjeeling Grey",o,2,{'price':0,'available':true},1) + optionCost(m.choices,"Tea type","Earl Grey",o,3,{'price':0,'available':true},1) + optionCost(m.choices,"Tea type","Rooibos",o,4,{'price':0,'available':true},1) + optionCost(m.choices,"Tea type","English Breakfast",o,5,{'price':0,'available':true},1)); }
+    function meal137(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Cappuccino Milkshake"
+        && m.image == "images/cappuccino-milkshake.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 10 : o.price)); }
+    function meal138(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Mocha Milkshake"
+        && m.image == "images/mocha-milkshake.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 11 : o.price)); }
+    function meal139(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "White Mocha Milkshake"
+        && m.image == "images/white-mocha-milkshake.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 11 : o.price)); }
+    function meal140(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Chocolate Milkshake"
+        && m.image == "images/chocolate-milkshake.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 9 : o.price)); }
+    function meal141(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Vanilla Milkshake"
+        && m.image == "images/vanilla-milkshake.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 9 : o.price)); }
+    function meal142(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Matcha Green Tea Milkshake"
+        && m.image == "images/matcha-green-tea-milkshake.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 9 : o.price)); }
+    function meal143(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Purple Sweet Potato Milkshake"
+        && m.image == "images/purple-sweet-potato-milkshake.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 9 : o.price)); }
+    function meal144(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Fruit Smoothie"
+        && m.image == "images/fruit-smoothie.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Flavour"])
+        && (o == null ? true : (o.available == true && o.options.size() == 8 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Flavour",["Strawberry","Mango","Blackcurrant","Kiwi","Orange","Pink Guava","Soursop","Lemon"],true)
+        && closeMoney(m.price,(o == null ? 5 : o.price) + optionCost(m.choices,"Flavour","Strawberry",o,0,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Mango",o,1,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Blackcurrant",o,2,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Kiwi",o,3,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Orange",o,4,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Pink Guava",o,5,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Soursop",o,6,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Lemon",o,7,{'price':0,'available':true},1)); }
+    function meal145(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Fruit Yogurt"
+        && m.image == "images/fruit-yogurt.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Flavour"])
+        && (o == null ? true : (o.available == true && o.options.size() == 8 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Flavour",["Strawberry","Mango","Blackcurrant","Kiwi","Orange","Pink Guava","Soursop","Lemon"],true)
+        && closeMoney(m.price,(o == null ? 6.5 : o.price) + optionCost(m.choices,"Flavour","Strawberry",o,0,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Mango",o,1,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Blackcurrant",o,2,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Kiwi",o,3,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Orange",o,4,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Pink Guava",o,5,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Soursop",o,6,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Lemon",o,7,{'price':0,'available':true},1)); }
+    function meal146(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Sparkling Soda"
+        && m.image == "images/sparkling-soda.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Flavour"])
+        && (o == null ? true : (o.available == true && o.options.size() == 8 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Flavour",["Strawberry","Mango","Blackcurrant","Kiwi","Orange","Pink Guava","Soursop","Lemon"],true)
+        && closeMoney(m.price,(o == null ? 6.5 : o.price) + optionCost(m.choices,"Flavour","Strawberry",o,0,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Mango",o,1,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Blackcurrant",o,2,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Kiwi",o,3,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Orange",o,4,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Pink Guava",o,5,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Soursop",o,6,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Lemon",o,7,{'price':0,'available':true},1)); }
+    function meal147(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Fruit Milkshake"
+        && m.image == "images/fruit-milkshake.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Flavour"])
+        && (o == null ? true : (o.available == true && o.options.size() == 8 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Flavour",["Strawberry","Mango","Blackcurrant","Kiwi","Orange","Pink Guava","Soursop","Lemon"],true)
+        && closeMoney(m.price,(o == null ? 9 : o.price) + optionCost(m.choices,"Flavour","Strawberry",o,0,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Mango",o,1,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Blackcurrant",o,2,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Kiwi",o,3,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Orange",o,4,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Pink Guava",o,5,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Soursop",o,6,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Lemon",o,7,{'price':0,'available':true},1)); }
+    function meal148(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Fizzy Mojito Series"
+        && m.image == "images/fizzy-mojito-series.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly(["Flavour"])
+        && (o == null ? true : (o.available == true && o.options.size() == 3 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Flavour",["Cucumber","Green Apple","Mint"],true)
+        && closeMoney(m.price,(o == null ? 6.9 : o.price) + optionCost(m.choices,"Flavour","Cucumber",o,0,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Green Apple",o,1,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Mint",o,2,{'price':0,'available':true},1)); }
+    function meal149(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Mushroom Soup"
+        && m.image == "images/mushroom-soup.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 7 : o.price)); }
+    function meal150(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Chicken Porridge"
+        && m.image == "images/chicken-porridge.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 6.5 : o.price)); }
+    function meal151(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Spaghetti Carbonara"
+        && m.image == "images/spaghetti-carbonara.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 11 : o.price)); }
+    function meal152(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Spaghetti Bolognese"
+        && m.image == "images/spaghetti-bolognese.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 10 : o.price)); }
+    function meal153(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Spaghetti Aglio Olio"
+        && m.image == "images/spaghetti-aglio-olio.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 10 : o.price)); }
+    function meal154(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Nasi Lemak Pandan Ayam"
+        && m.image == "images/nasi-lemak-pandan-ayam.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 8 : o.price)); }
+    function meal155(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Buttermilk Chicken with Rice"
+        && m.image == "images/buttermilk-chicken-with-rice.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 10 : o.price)); }
+    function meal156(m,o) { return m.vendor == "He & She Cafe"
+        && m.name == "Black Pepper Chicken with Rice"
+        && m.image == "images/black-pepper-chicken-with-rice.jpg"
+        && m.location == "PAP Level 1"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 10 : o.price)); }
+    function meal157(m,o) { return m.vendor == "Budak Flat Cafe & Co"
+        && m.name == "Chicken Chop"
+        && m.image == "images/chicken-chop.jpg"
+        && m.location == "UMPSA Library"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 13.9 : o.price)); }
+    function meal158(m,o) { return m.vendor == "Budak Flat Cafe & Co"
+        && m.name == "Spaghetti Bolognese"
+        && m.image == "images/spaghetti-bolognese.jpg"
+        && m.location == "UMPSA Library"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 13.9 : o.price)); }
+    function meal159(m,o) { return m.vendor == "Budak Flat Cafe & Co"
+        && m.name == "Spaghetti Carbonara"
+        && m.image == "images/spaghetti-carbonara.jpg"
+        && m.location == "UMPSA Library"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 13.9 : o.price)); }
+    function meal160(m,o) { return m.vendor == "Budak Flat Cafe & Co"
+        && m.name == "Muffins"
+        && m.image == "images/muffins.jpg"
+        && m.location == "UMPSA Library"
+        && m.choices.keys().hasOnly(["Flavour","Add-ons"])
+        && (o == null ? true : (o.available == true && o.options.size() == 4 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Flavour",["Chocolate","Banana","Butterscotch"],true)
+        && selectedOptions(m.choices,"Add-ons",["Caramel Sauce"],false)
+        && closeMoney(m.price,(o == null ? 8.9 : o.price) + optionCost(m.choices,"Flavour","Chocolate",o,0,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Banana",o,1,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Butterscotch",o,2,{'price':0,'available':true},1) + optionCost(m.choices,"Add-ons","Caramel Sauce",o,3,{'price':1.5,'available':true},1)); }
+    function meal161(m,o) { return m.vendor == "Budak Flat Cafe & Co"
+        && m.name == "Danish"
+        && m.image == "images/danish.jpg"
+        && m.location == "UMPSA Library"
+        && m.choices.keys().hasOnly(["Flavour","Add-ons"])
+        && (o == null ? true : (o.available == true && o.options.size() == 3 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Flavour",["Apple Caramel","Burnt Cheese"],true)
+        && selectedOptions(m.choices,"Add-ons",["Caramel Sauce"],false)
+        && closeMoney(m.price,(o == null ? 9.9 : o.price) + optionCost(m.choices,"Flavour","Apple Caramel",o,0,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Burnt Cheese",o,1,{'price':0,'available':true},1) + optionCost(m.choices,"Add-ons","Caramel Sauce",o,2,{'price':1.5,'available':true},1)); }
+    function meal162(m,o) { return m.vendor == "Budak Flat Cafe & Co"
+        && m.name == "Dessert Croissants"
+        && m.image == "images/dessert-croissants.jpg"
+        && m.location == "UMPSA Library"
+        && m.choices.keys().hasOnly(["Flavour","Add-ons"])
+        && (o == null ? true : (o.available == true && o.options.size() == 4 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Flavour",["Chocolate","Biscoff","Pistachio"],true)
+        && selectedOptions(m.choices,"Add-ons",["Caramel Sauce"],false)
+        && closeMoney(m.price,(o == null ? 10.9 : o.price) + optionCost(m.choices,"Flavour","Chocolate",o,0,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Biscoff",o,1,{'price':0,'available':true},1) + optionCost(m.choices,"Flavour","Pistachio",o,2,{'price':0,'available':true},1) + optionCost(m.choices,"Add-ons","Caramel Sauce",o,3,{'price':1.5,'available':true},1)); }
+    function meal163(m,o) { return m.vendor == "Budak Flat Cafe & Co"
+        && m.name == "Mint Tea"
+        && m.image == "images/mint-tea.jpg"
+        && m.location == "UMPSA Library"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 6 : o.price)); }
+    function meal164(m,o) { return m.vendor == "Budak Flat Cafe & Co"
+        && m.name == "Black Tea"
+        && m.image == "images/black-tea.jpg"
+        && m.location == "UMPSA Library"
+        && m.choices.keys().hasOnly([])
+        && (o == null ? true : (o.available == true && o.options.size() == 0 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && closeMoney(m.price,(o == null ? 6 : o.price)); }
+    function meal165(m,o) { return m.vendor == "Budak Flat Cafe & Co"
+        && m.name == "Americano"
+        && m.image == "images/americano-cafe-and-co.jpg"
+        && m.location == "UMPSA Library"
+        && m.choices.keys().hasOnly(["Preparation"])
+        && (o == null ? true : (o.available == true && o.options.size() == 2 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot","Iced"],true)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':6,'available':true},1) + optionCost(m.choices,"Preparation","Iced",o,1,{'price':7,'available':true},1)); }
+    function meal166(m,o) { return m.vendor == "Budak Flat Cafe & Co"
+        && m.name == "Latte"
+        && m.image == "images/latte.jpg"
+        && m.location == "UMPSA Library"
+        && m.choices.keys().hasOnly(["Preparation"])
+        && (o == null ? true : (o.available == true && o.options.size() == 2 && o.price is number && o.price >= 0 && o.price <= 1000))
+        && selectedOptions(m.choices,"Preparation",["Hot","Iced"],true)
+        && closeMoney(m.price,(o == null ? 0 : o.price) + optionCost(m.choices,"Preparation","Hot",o,0,{'price':8,'available':true},1) + optionCost(m.choices,"Preparation","Iced",o,1,{'price':9,'available':true},1)); }
+    function catalog0(m,o) { return (m.id == "100" && meal100(m,o)) || (m.id == "101" && meal101(m,o)) || (m.id == "102" && meal102(m,o)) || (m.id == "103" && meal103(m,o)) || (m.id == "104" && meal104(m,o)) || (m.id == "105" && meal105(m,o)) || (m.id == "106" && meal106(m,o)) || (m.id == "107" && meal107(m,o)) || (m.id == "108" && meal108(m,o)) || (m.id == "109" && meal109(m,o)); }
+    function catalog1(m,o) { return (m.id == "110" && meal110(m,o)) || (m.id == "111" && meal111(m,o)) || (m.id == "112" && meal112(m,o)) || (m.id == "113" && meal113(m,o)) || (m.id == "114" && meal114(m,o)) || (m.id == "115" && meal115(m,o)) || (m.id == "116" && meal116(m,o)) || (m.id == "117" && meal117(m,o)) || (m.id == "118" && meal118(m,o)) || (m.id == "119" && meal119(m,o)); }
+    function catalog2(m,o) { return (m.id == "120" && meal120(m,o)) || (m.id == "121" && meal121(m,o)) || (m.id == "122" && meal122(m,o)) || (m.id == "123" && meal123(m,o)) || (m.id == "124" && meal124(m,o)) || (m.id == "125" && meal125(m,o)) || (m.id == "126" && meal126(m,o)) || (m.id == "127" && meal127(m,o)) || (m.id == "128" && meal128(m,o)) || (m.id == "129" && meal129(m,o)); }
+    function catalog3(m,o) { return (m.id == "130" && meal130(m,o)) || (m.id == "131" && meal131(m,o)) || (m.id == "132" && meal132(m,o)) || (m.id == "133" && meal133(m,o)) || (m.id == "134" && meal134(m,o)) || (m.id == "135" && meal135(m,o)) || (m.id == "136" && meal136(m,o)) || (m.id == "137" && meal137(m,o)) || (m.id == "138" && meal138(m,o)) || (m.id == "139" && meal139(m,o)); }
+    function catalog4(m,o) { return (m.id == "140" && meal140(m,o)) || (m.id == "141" && meal141(m,o)) || (m.id == "142" && meal142(m,o)) || (m.id == "143" && meal143(m,o)) || (m.id == "144" && meal144(m,o)) || (m.id == "145" && meal145(m,o)) || (m.id == "146" && meal146(m,o)) || (m.id == "147" && meal147(m,o)) || (m.id == "148" && meal148(m,o)) || (m.id == "149" && meal149(m,o)); }
+    function catalog5(m,o) { return (m.id == "150" && meal150(m,o)) || (m.id == "151" && meal151(m,o)) || (m.id == "152" && meal152(m,o)) || (m.id == "153" && meal153(m,o)) || (m.id == "154" && meal154(m,o)) || (m.id == "155" && meal155(m,o)) || (m.id == "156" && meal156(m,o)) || (m.id == "157" && meal157(m,o)) || (m.id == "158" && meal158(m,o)) || (m.id == "159" && meal159(m,o)); }
+    function catalog6(m,o) { return (m.id == "160" && meal160(m,o)) || (m.id == "161" && meal161(m,o)) || (m.id == "162" && meal162(m,o)) || (m.id == "163" && meal163(m,o)) || (m.id == "164" && meal164(m,o)) || (m.id == "165" && meal165(m,o)) || (m.id == "166" && meal166(m,o)); }
+    function catalogLine(m,o) { return catalog0(m,o) || catalog1(m,o) || catalog2(m,o) || catalog3(m,o) || catalog4(m,o) || catalog5(m,o) || catalog6(m,o); }
+    function lineTotal(d,i) { return d.items.size() <= i ? 0 : d.items[i].price * d.items[i].quantity; }
+    function lineAt(d,i) { return d.items.size() <= i || (validLine(d.items[i],d.vendor) && trustedLine(d.items[i])); }
+    function validOrder(d) {
+      return d.keys().hasAll(['studentId','vendor','customer','phone','pickup','items','total','status','reason','createdAt','updatedAt'])
+        && d.keys().hasOnly(['studentId','vendor','customer','phone','pickup','items','total','status','reason','createdAt','updatedAt'])
+        && d.studentId == request.auth.uid && knownVendor(d.vendor)
+        && d.customer is string && d.customer.size() > 0 && d.customer.size() <= 80
+        && d.phone is string && d.phone.matches('01[0-9]{8,9}')
+        && d.pickup is string && d.pickup.matches('([01][0-9]|2[0-3]):[0-5][0-9]')
+        && d.items is list && d.items.size() > 0 && d.items.size() <= 3
+        && lineAt(d,0) && lineAt(d,1) && lineAt(d,2)
+        && closeMoney(d.total,lineTotal(d,0)+lineTotal(d,1)+lineTotal(d,2))
+        && d.total is number && d.total >= 0 && d.total <= 400000
+        && d.status == 'Pending' && d.reason == '' && d.createdAt == request.time && d.updatedAt == request.time;
+    }
+    function transition(old, next) {
+      return (old == 'Pending' && next in ['Accepted','Rejected'])
+        || (old == 'Accepted' && next == 'Preparing')
+        || (old == 'Preparing' && next == 'Ready for Pickup')
+        || (old == 'Ready for Pickup' && next == 'Collected');
+    }
+    function validHistory(old, next) {
+      let prior = old.get('statusHistory', {});
+      let history = next.statusHistory;
+      return history is map && history.keys().hasOnly(['Accepted','Rejected','Preparing','Ready for Pickup','Collected'])
+        && history[next.status] == request.time
+        && history.diff(prior).removedKeys().size() == 0
+        && history.diff(prior).changedKeys().size() == 0
+        && (old.status == 'Pending' || old.status in prior || history[old.status] == old.updatedAt)
+        && history.diff(prior).addedKeys().hasOnly([next.status, old.status]);
+    }
+    match /notificationReads/{uid}/events/{eventId} {
+      allow read: if owner(uid) && studentAccount();
+      allow create, update: if owner(uid) && studentAccount()
+        && request.resource.data.keys().hasOnly(['readAt'])
+        && request.resource.data.readAt == request.time;
+    }
+    match /orders/{id} {
+      allow read: if isAdmin() || owner(resource.data.studentId) || approvedVendor(resource.data.vendor);
+      allow create: if studentAccount() && validOrder(request.resource.data);
+      allow update: if approvedVendor(resource.data.vendor)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reason','updatedAt','statusHistory'])
+        && transition(resource.data.status,request.resource.data.status)
+        && validHistory(resource.data,request.resource.data)
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.reason is string && request.resource.data.reason.size() <= 500
+        && (request.resource.data.status == 'Rejected' ? request.resource.data.reason.size() > 0 : request.resource.data.reason == '');
+    }
+    match /carts/{uid} {
+      allow get: if owner(uid) && studentAccount();
+      allow create, update: if owner(uid) && studentAccount() && request.resource.data.keys().hasOnly(['items']) && request.resource.data.items is list && request.resource.data.items.size() <= 100;
+    }
+    match /budgets/{uid} {
+      allow get: if owner(uid) && studentAccount();
+      allow create, update: if owner(uid) && studentAccount() && request.resource.data.keys().hasOnly(['limit']) && request.resource.data.limit is number && request.resource.data.limit >= 0 && request.resource.data.limit <= 10000;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

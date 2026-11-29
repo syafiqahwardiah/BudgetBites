@@ -1,0 +1,8 @@
+BudgetBites V4 — Cloud Menu
+1. Publish the included firestore.rules in the existing Firebase project. Do not delete existing collections.
+2. Run index.html with Live Server. Wait for Cloud menu connected.
+3. Log in as approved vendor. Manage Menu > edit a meal > Save Changes.
+4. Firestore Data should show mealOverrides, with document ID vendor name--meal ID.
+5. Open the student portal in another browser. Verify price, description, availability and options update. Restore the original values after testing.
+6. Verify another vendor cannot write the first vendor's override; test pending/suspended accounts and guest read access using the Rules simulator/emulator before public deployment.
+The 67 bundled meals are the baseline. Only edited fields are stored in Firestore; no bulk import or manual collection creation is needed. Previous local menu edits are not migrated. All orders, carts and budgets remain local. Public menu documents must not contain personal information. Rules check vendor ownership and approval, document identity and top-level field types; nested option values are validated by the app, not exhaustively by rules. Production hardening and live rule tests remain necessary. Do not deploy over the working V3 site yet.

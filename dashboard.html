@@ -2,24 +2,27 @@
 <html lang="en">
 
 <head>
+<link rel="icon" href="favicon.ico" sizes="any">
+
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
     <title>BudgetBites | Dashboard</title>
     <link rel="stylesheet" href="style.css">
-    <link rel="stylesheet" href="dashboard.css?v=history-1">
+    <link rel="stylesheet" href="dashboard.css">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#526B45">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <script src="pwa.js" defer></script>
-</head>
+<link rel="stylesheet" href="mobile.css"></head>
 
-<body>
+<body hidden>
     <header>
         <div><strong class="logo">Budget<span>Bites</span></strong><br><small id="vendorPageTitle">Vendor Dashboard</small></div><button
             id="logout" class="danger">Logout</button>
     </header>
-    <main>
+    <main><p id="orderSyncStatus" role="status">Connecting to cloud orders…</p>
         <section class="hero" id="vendorHero">
             <h1>Welcome back!</h1>
             <p id="vendorDisplayName"></p>
@@ -46,7 +49,7 @@
             <div id="historyOrderList"></div>
         </section>
         <section id="menuManagement" hidden>
-            <h2>Menu Management</h2>
+            <h2>Menu Management</h2><p id="menuSyncStatus" role="status">Connecting to cloud menu…</p>
             <p class="muted">Select a meal to edit its price and availability.</p>
             <label for="vendorMenuSearch">Search your menu</label>
             <input id="vendorMenuSearch" type="search" placeholder="Search meals...">
@@ -57,7 +60,9 @@
     <nav><button data-view="ordersSection" class="active">Dashboard</button><button data-view="historySection">History</button><button data-view="menuManagement">Manage
             Menu</button><a class="secondary" href="index.html">Student Portal</a></nav>
     <div id="toast" role="status"></div>
-    <script src="meals.js?v=fkom-fixed-2"></script>
+    <script src="meals.js?v=cloud-menu-1"></script>
+    <script src="cloud-menu.js"></script>
+    <script src="cloud-orders.js?v=notifications1"></script>
     <script src="vendor-auth.js"></script>
     <script src="app-dialog.js"></script>
     <script src="dashboard.js?v=history-1"></script>
