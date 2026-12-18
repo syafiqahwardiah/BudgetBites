@@ -1,4 +1,4 @@
-const CACHE = "budgetbites-v4-final-support-5";
+const CACHE = "budgetbites-v4-button-spacing-7";
 const ASSETS = [
   "./favicon.ico",
   "./admin-auth.js",
