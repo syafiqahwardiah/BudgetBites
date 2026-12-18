@@ -1307,3 +1307,23 @@ input[type="time"]::-webkit-date-and-time-value {
 .dark #cartPage input[type="checkbox"] { accent-color:#A3B18A; }
 .cart-meal { gap:10px; }
 @media(max-width:480px) { .cart-meal .food-image { width:60px; height:60px; } .cart-meal { gap:8px; } }
+
+/* Contact and FAQ */
+.support-home-link { margin-top: 6px; color: var(--orange); background: var(--cream); border: 1px solid var(--orange); }
+.support-dialog { width: min(540px, calc(100% - 24px)); max-height: 85vh; max-height: 85dvh; overflow: auto; }
+.support-dialog .row h2 { margin: 0; }
+.support-dialog .row { margin-bottom: 12px; }
+.support-contact { background: var(--cream); border-radius: 12px; padding: 14px; margin-bottom: 18px; overflow-wrap: anywhere; }
+.support-contact p { margin-bottom: 8px; }
+.support-dialog details { border: 1px solid #a3b18a; border-radius: 10px; margin-bottom: 9px; padding: 0 12px; }
+.support-dialog summary { cursor: pointer; font-weight: 600; padding: 12px 0; color: var(--ink); }
+.support-dialog details p { font-size: 14px; margin: 0 0 12px; }
+.support-dialog .wide { margin-top: 8px; }
+
+/* Contact cards: theme-aware, inline icons, mobile-friendly */
+.support-contact .contact-card { display:flex; align-items:center; gap:12px; padding:12px; margin:8px 0; border:1px solid #a3b18a; border-radius:12px; color:var(--ink); text-decoration:none; min-height:48px; box-sizing:border-box; }
+.support-contact a.contact-card:hover, .support-contact a.contact-card:focus-visible { outline:2px solid var(--orange); outline-offset:2px; }
+.contact-icon { display:grid; place-items:center; flex:0 0 42px; height:42px; border-radius:10px; background:#DDE5D2; color:#526B45; }
+.contact-text { display:flex; flex:1; min-width:0; flex-direction:column; gap:3px; overflow-wrap:anywhere; }
+.contact-text > span { font-size:14px; }
+.dark .contact-icon { background:#3D4938; color:#B5C99A; }
